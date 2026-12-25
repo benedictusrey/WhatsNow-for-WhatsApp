@@ -408,11 +408,7 @@ fn show_windows_message(
             let app = activation_app.clone();
             let ui_app = app.clone();
             if let Err(error) = app.run_on_main_thread(move || {
-                if crate::lock::is_unlocked(&ui_app) {
-                    crate::window::request_notification_target(&ui_app, &account_id, &route);
-                } else {
-                    crate::lock::show_lock_window(&ui_app);
-                }
+                crate::window::request_notification_target(&ui_app, &account_id, &route);
             }) {
                 crate::dlog::log(&format!(
                     "native toast activation could not reach the UI thread: {error}"

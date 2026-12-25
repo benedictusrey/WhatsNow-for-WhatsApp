@@ -20,6 +20,114 @@ pub struct PendingNotificationRoutes(pub Mutex<Vec<(String, crate::notify::Notif
 /// by the same page-load hook that drains toast routes.
 pub struct PendingNavigations(pub Mutex<Vec<String>>);
 
+/// Account windows that were maximized when WhatsNow last quit and have not been
+/// shown yet. Maximizing a hidden window makes Windows show it for a moment, so
+/// the state is applied together with the first show (see `present`).
+#[derive(Default)]
+pub struct PendingMaximize(pub Mutex<HashSet<String>>);
+
+/// Whether the saved window state says `label` was maximized. Pure, unit-tested.
+fn was_maximized(saved_states: &str, label: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(saved_states)
+        .ok()
+        .and_then(|states| states.get(label)?.get("maximized")?.as_bool())
+        .unwrap_or(false)
+}
+
+fn queue_saved_maximize(app: &AppHandle, label: &str) {
+    use tauri_plugin_window_state::AppHandleExt;
+    let saved = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| std::fs::read_to_string(dir.join(app.filename())).ok());
+    if saved.is_some_and(|states| was_maximized(&states, label)) {
+        if let Some(pending) = app.try_state::<PendingMaximize>() {
+            pending
+                .0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .insert(label.to_string());
+        }
+    }
+}
+
+/// Save which windows are maximized; called once when the app exits. Skipped
+/// while a window still waits for its first show: it would be saved as "not
+/// maximized" although nobody changed it.
+pub fn save_maximized_state(app: &AppHandle) {
+    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+    let waiting = app.try_state::<PendingMaximize>().is_some_and(|pending| {
+        !pending
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .is_empty()
+    });
+    if !waiting {
+        let _ = app.save_window_state(StateFlags::SIZE | StateFlags::MAXIMIZED);
+    }
+}
+
+/// Show an account window, already maximized when that is how it was left.
+fn present(window: &WebviewWindow) {
+    let maximize = window
+        .try_state::<PendingMaximize>()
+        .is_some_and(|pending| {
+            pending
+                .0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .remove(window.label())
+        });
+    if maximize {
+        #[cfg(target_os = "windows")]
+        if let Ok(hwnd) = window.hwnd() {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWMAXIMIZED};
+            // One step instead of show-then-maximize, so nothing jumps.
+            // SAFETY: the handle belongs to a live window of this process.
+            let _ = unsafe { ShowWindow(HWND(hwnd.0), SW_SHOWMAXIMIZED) };
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = window.maximize();
+    }
+    let _ = window.show();
+}
+
+/// Whether the first-load reveal may still show its window: not when the user
+/// already opened it (it would jump back to the centre) and not while locked.
+fn reveal_allowed(visible: bool, unlocked: bool) -> bool {
+    !visible && unlocked
+}
+
+/// First show of an account window, once its page has loaded (or the fallback
+/// timer fired). `focus` is false for the additional accounts opened at launch,
+/// which must not take the keyboard from the window in use.
+fn reveal_account_window(window: &WebviewWindow, cascade: i32, focus: bool, reason: &str) {
+    let app = window.app_handle();
+    let unlocked = crate::lock::is_unlocked(app);
+    if !reveal_allowed(window.is_visible().unwrap_or(false), unlocked) {
+        if !unlocked {
+            crate::lock::show_after_unlock(app, window.label());
+        }
+        return;
+    }
+    center_on_monitor(window, cascade);
+    present(window);
+    if focus {
+        let _ = window.set_focus();
+    }
+    crate::dlog::log(&format!("account window revealed {reason}"));
+}
+
+/// Whether closing an account window ends the app: only when it does not go to
+/// the tray and no other account or call window is left. The hidden link popup
+/// would otherwise keep a process alive that nobody can reach.
+fn exits_on_close(close_to_tray: bool, windows_left: usize) -> bool {
+    !close_to_tray && windows_left == 0
+}
+
 /// Label of the single reusable popup window that hosts WhatsApp-family
 /// content (call stages, invite pages, wa.me confirmations). All
 /// window.open requests to family hosts are shown here instead of spawning
@@ -261,35 +369,16 @@ pub fn run_ui_diagnostic(app: &AppHandle) {
     }
 }
 
-/// Open (or focus, if it already exists) the window for `account`. The label is
-/// `wa-<id>`; everything the single-account window carried is preserved (Chrome UA,
-/// `bridge.js`, app icon, sizes, close-to-tray), plus per-account session isolation
-/// for non-default accounts.
+/// Open the window for `account` unless it already exists. The label is
+/// `wa-<id>`; additional accounts get their own isolated session. The window
+/// stays hidden until its first page has loaded, and forever when `start_hidden`
+/// (tray start). `focus` says whether that reveal may take the keyboard.
 pub fn open_account_window(
     app: &AppHandle,
     account: &Account,
     start_hidden: bool,
+    focus: bool,
 ) -> tauri::Result<WebviewWindow> {
-    open_account_window_inner(app, account, start_hidden, false)
-}
-
-/// Open a newly-added account without displaying an empty WebView while its
-/// isolated WhatsApp session initializes. Dynamic WebView creation is invoked
-/// from an async command; the window is revealed after its first page finishes.
-pub fn open_new_account_window(app: &AppHandle, account: &Account) -> tauri::Result<WebviewWindow> {
-    open_account_window_inner(app, account, false, true)
-}
-
-fn open_account_window_inner(
-    app: &AppHandle,
-    account: &Account,
-    start_hidden: bool,
-    // Historical: dynamic windows used this to hide until first paint. All
-    // windows now start hidden and reveal on first paint (see reveal_pending).
-    _reveal_when_ready: bool,
-) -> tauri::Result<WebviewWindow> {
-    use std::sync::atomic::Ordering;
-
     let label = accounts::window_label(&account.id);
 
     // Reuse the existing window if it is already open.
@@ -310,14 +399,13 @@ fn open_account_window_inner(
 
     let navigation_app = app.clone();
     let new_window_app = app.clone();
-    let new_window_opener_label = label.clone();
+    let new_window_opener = account.id.clone();
     // Reveal the window only after its first page load paints, so the white
     // "launch flash" never shows (the user's eyes will thank us). start_hidden
     // (autostart/tray) keeps the window invisible indefinitely.
     let reveal_pending = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(!start_hidden));
-    // The main window is centred ONCE, at launch (hidden at build time, again just
-    // before it is first shown). Later moves are kept until restart, so neither
-    // show_account nor show_active re-centre.
+    // Centred ONCE, at launch (hidden at build time, again just before the first
+    // show). Later moves are kept, so show_account and show_active never re-centre.
     let cascade = next_cascade_offset();
     if !start_hidden {
         // Bounded fallback: if the first page load never finishes (offline,
@@ -329,11 +417,12 @@ fn open_account_window_inner(
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(12));
             if fallback_pending.swap(false, std::sync::atomic::Ordering::AcqRel) {
-                if let Some(w) = fallback_app.get_webview_window(&fallback_label) {
-                    center_on_monitor(&w, cascade);
-                    let _ = w.show();
-                    crate::dlog::log("account window revealed by fallback timer");
-                }
+                let handle = fallback_app.clone();
+                let _ = fallback_app.run_on_main_thread(move || {
+                    if let Some(w) = handle.get_webview_window(&fallback_label) {
+                        reveal_account_window(&w, cascade, focus, "by fallback timer");
+                    }
+                });
             }
         });
     }
@@ -394,59 +483,6 @@ fn open_account_window_inner(
             // external-browser flow.
             if whatsapp_popup_allowed(&url) {
                 let popup_requested = std::time::Instant::now();
-                let is_call = is_whatsapp_call_url(&url);
-                if !is_call {
-                    if let Some(existing) = new_window_app.get_webview_window(CONTENT_POPUP_LABEL) {
-                        // REUSE NAVIGATION (2026-09-17 fix): navigate() on an
-                        // existing webview window is a silent NO-OP here —
-                        // proven live ("Continue to WhatsApp Web" fired a
-                        // new-window request, the reuse logged, the popup URL
-                        // never changed). Eval a location.replace instead:
-                        // that demonstrably navigates the popup (also proven
-                        // live in the same session).
-                        //
-                        // FREEZE FIX (2026-09-17, §2.11): show/eval here run
-                        // SYNCHRONOUSLY inside WebView2's NewWindowRequested
-                        // callback — the same re-entrancy that §2.10 fixed for
-                        // popup CREATION, still live on the reuse path (user-
-                        // reported black "Not Responding" popup). Capture the
-                        // target URL and run every action on the NEXT main-
-                        // loop pass; the callback only returns Deny.
-                        let reuse_url = url.clone();
-                        let _ = new_window_app.run_on_main_thread(move || {
-                            crate::dlog::log(
-                                "content popup: reused for a WhatsApp-family popup request",
-                            );
-                            let _ = existing.show();
-                            let _ = existing.unminimize();
-                            let _ = existing.set_focus();
-                            let _ = existing.set_title(&format!(
-                                "WhatsNow — {}",
-                                reuse_url.host_str().unwrap_or("WhatsApp")
-                            ));
-                            let script = popup_reuse_replace_script(reuse_url.as_str());
-                            if existing.eval(&script).is_err() {
-                                let _ = existing.navigate(reuse_url.clone());
-                            }
-                        });
-                        return tauri::webview::NewWindowResponse::Deny;
-                    }
-                }
-                // FREEZE FIX (2026-09-17, DEVELOPMENT_LOG §2.10): building a
-                // webview SYNCHRONOUSLY inside this NewWindowRequested callback
-                // re-enters WebView2's message pump mid-request and can wedge
-                // the whole process (reproduced: deep link → popup request →
-                // Responding=False forever, window half-painted). The call-stage
-                // path keeps its synchronous build (the exact 2.6.0 behavior,
-                // unchanged — calls have always worked); CONTENT popups take the
-                // deferred path: Deny now, build on the next main-loop pass.
-                // PendingPopup carries everything the deferred build needs.
-                let seq = CALL_WINDOW_SEQ.fetch_add(1, Ordering::Relaxed);
-                let label = if is_call {
-                    format!("wa-call-{seq}")
-                } else {
-                    CONTENT_POPUP_LABEL.to_string()
-                };
                 // Size from the popup's requested dimensions (WhatsApp's own
                 // call-stage proportions), clamped to the monitor work area so
                 // small screens never get an oversized window.
@@ -454,9 +490,28 @@ fn open_account_window_inner(
                     .size()
                     .map(|size| (size.width, size.height))
                     .unwrap_or((940.0, 640.0));
-                let call_geometry = if is_call {
+                if !is_whatsapp_call_url(&url) {
+                    // Never touch a webview inside this callback: building or
+                    // even showing one re-enters WebView2's message pump and
+                    // can wedge the whole process (2026-09-17). Answer Deny and
+                    // do the work on the next main-loop pass. Only the call
+                    // stage below is built synchronously, because the engine
+                    // must hand it the opener's session.
+                    let popup_app = new_window_app.clone();
+                    let opener = new_window_opener.clone();
+                    let position = features.position().map(|p| (p.x.max(0.0), p.y.max(0.0)));
+                    let _ = new_window_app.run_on_main_thread(move || {
+                        open_content_popup(&popup_app, &opener, url, requested_size, position);
+                    });
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
+                let label = format!(
+                    "wa-call-{}",
+                    CALL_WINDOW_SEQ.fetch_add(1, Ordering::Relaxed)
+                );
+                let call_geometry = {
                     let monitor = new_window_app
-                        .get_webview_window(&new_window_opener_label)
+                        .get_webview_window(&accounts::window_label(&new_window_opener))
                         .and_then(|opener| opener.current_monitor().ok().flatten())
                         .or_else(|| new_window_app.primary_monitor().ok().flatten());
                     monitor.map(|monitor| {
@@ -473,8 +528,6 @@ fn open_account_window_inner(
                             monitor.scale_factor(),
                         )
                     })
-                } else {
-                    None
                 };
                 let (width, height) = call_geometry
                     .as_ref()
@@ -484,43 +537,17 @@ fn open_account_window_inner(
                     });
                 // The shared builder starts pristine at about:blank. The
                 // engine supplies the requested URL after attaching the opener.
+                let theme = crate::settings::load(&new_window_app).theme;
                 let mut builder = crate::call_window::builder(&new_window_app, &label)
                     .inner_size(width, height)
+                    .theme(theme.native_theme())
                     .user_agent(CHROME_UA);
-                if !is_call {
-                    // Content popup: NEVER build inside this callback (see
-                    // freeze note above). The popup is pre-created hidden at
-                    // boot (ensure_content_popup), so the normal path is just
-                    // navigate + show — instant and deadlock-free. If it is
-                    // genuinely absent (closed by the user, ultra-early
-                    // request), defer an ordinary builder to the next
-                    // main-loop pass: no opener environment is passed, but
-                    // session sharing comes from the shared WebView2
-                    // user-data folder, which every webview of this app uses.
-                    let url = url.clone();
-                    let position = features.position().map(|p| (p.x.max(0.0), p.y.max(0.0)));
-                    let title = format!("WhatsNow — {}", url.host_str().unwrap_or("WhatsApp"));
-                    let app_for_popup = new_window_app.clone();
-                    let _ = new_window_app.run_on_main_thread(move || {
-                        build_deferred_content_popup(
-                            app_for_popup,
-                            url,
-                            width,
-                            height,
-                            position,
-                            &title,
-                        );
-                    });
-                    return tauri::webview::NewWindowResponse::Deny;
-                }
                 if let Some(geometry) = call_geometry {
                     builder = builder
                         .position(geometry.x, geometry.y)
                         .min_inner_size(geometry.min_width, geometry.min_height);
-                } else if is_call {
+                } else {
                     builder = builder.center();
-                } else if let Some(position) = features.position() {
-                    builder = builder.position(position.x.max(0.0), position.y.max(0.0));
                 }
                 // Session sharing (CRITICAL for WebRTC): on Windows the popup
                 // MUST reuse the opener's ICoreWebView2Environment — a foreign
@@ -541,25 +568,20 @@ fn open_account_window_inner(
                 }
                 match builder.build() {
                     Ok(window) => {
-                        if is_call {
-                            // A call must stay in front while the user chats.
-                            let _ = window.set_always_on_top(true);
-                        }
+                        // A call must stay in front while the user chats.
+                        let _ = window.set_always_on_top(true);
                         // Auto-allow mic/camera for popups created after boot
                         // (the chat window's handler does not cover them).
                         #[cfg(target_os = "windows")]
                         let _ = window.with_webview(enable_media_windows);
-                        if is_call {
-                            // The call page closes itself at hang-up: close the
-                            // whole window with it, not just the web content.
-                            crate::call_window::close_window_with_page(&window);
-                        }
+                        // The call page closes itself at hang-up: close the
+                        // whole window with it, not just the web content.
+                        crate::call_window::close_window_with_page(&window);
                         // Same media guard as chat windows: a visible call
                         // window must never sit at the LOW memory target.
                         register_windows_memory_target(&window);
                         crate::dlog::log(&format!(
-                            "{} window: created for {} in {} ms",
-                            if is_call { "call" } else { "content" },
+                            "call window: created for {} in {} ms",
                             url.host_str().unwrap_or("?"),
                             popup_requested.elapsed().as_millis(),
                         ));
@@ -567,7 +589,7 @@ fn open_account_window_inner(
                     }
                     Err(error) => {
                         crate::dlog::log(&format!(
-                            "popup window: could not create ({error}); falling back to deny"
+                            "call window: could not create ({error}); falling back to deny"
                         ));
                     }
                 }
@@ -583,6 +605,14 @@ fn open_account_window_inner(
                         .unwrap_or_else(|error| error.into_inner())
                         .remove(window.label());
                 }
+                // The initialization script carries the theme from when this
+                // window was built. Every later document (Reload, logout, a
+                // WhatsApp self-update) needs the current one.
+                let current = crate::settings::load(window.app_handle());
+                let _ = window.eval(crate::settings::chat_appearance_script(
+                    current.theme,
+                    current.chat_doodles,
+                ));
             }
             if payload.event() == PageLoadEvent::Finished {
                 // The bridge is now injected in this window: remember it so
@@ -602,10 +632,7 @@ fn open_account_window_inner(
                 // the page is loaded, so the navigation can finally apply.
                 crate::window::drain_pending_navigations(window.app_handle(), window.label());
                 if reveal_pending.swap(false, Ordering::AcqRel) {
-                    center_on_monitor(&window, cascade);
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                    crate::dlog::log("account window revealed after initial page load");
+                    reveal_account_window(&window, cascade, focus, "after initial page load");
                 }
             }
         })
@@ -657,8 +684,10 @@ fn open_account_window_inner(
             }
             true
         })
+        .focused(focus)
         .visible(false);
 
+    queue_saved_maximize(app, &label);
     let builder = apply_isolation(builder, account, app);
     let win = builder.build()?;
     center_on_monitor(&win, cascade);
@@ -669,9 +698,19 @@ fn open_account_window_inner(
     // Close-to-tray (reads the live setting so the toggle takes effect without a restart).
     let app_handle = app.clone();
     let label_for_close = label.clone();
-    win.on_window_event(move |event| {
-        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-            if crate::settings::load(&app_handle).close_to_tray {
+    win.on_window_event(move |event| match event {
+        tauri::WindowEvent::CloseRequested { api, .. } => {
+            let close_to_tray = crate::settings::load(&app_handle).close_to_tray;
+            let windows_left = app_handle
+                .webview_windows()
+                .keys()
+                .filter(|other| {
+                    **other != label_for_close
+                        && (accounts::is_account_label(other)
+                            || other.starts_with(crate::call_window::LABEL_PREFIX))
+                })
+                .count();
+            if close_to_tray {
                 let lc = crate::applock::load(&app_handle);
                 if lc.is_active() && lc.lock_on_hide {
                     crate::lock::lock_to_tray(&app_handle);
@@ -679,8 +718,21 @@ fn open_account_window_inner(
                     let _ = w.hide();
                 }
                 api.prevent_close();
+            } else if exits_on_close(close_to_tray, windows_left) {
+                app_handle.exit(0);
             }
         }
+        tauri::WindowEvent::Destroyed => {
+            // A route or link for a closed account must wait for its next page.
+            if let Some(loaded) = app_handle.try_state::<LoadedWindows>() {
+                loaded
+                    .0
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .remove(&label_for_close);
+            }
+        }
+        _ => {}
     });
 
     register_focus_listener(app, &win);
@@ -1506,83 +1558,149 @@ fn popup_reuse_replace_script(url: &str) -> String {
     format!("try {{ window.location.replace({url_json}); }} catch (e) {{}}")
 }
 
-/// Ordinary builder for a content popup that was NOT pre-created (user
-/// closed it, or an ultra-early request beat boot). Deliberately environment-
-/// free: WebView2 groups webviews of one process by their shared user-data
-/// folder, so session isolation/sharing still holds; and the COM environment
-/// handle is !Send, so it could not reach this deferred context anyway.
-fn build_deferred_content_popup(
-    app: AppHandle,
+/// Account whose session the content popup currently carries. Every account has
+/// its own WebView2 profile, so a link must open in the profile it came from.
+static CONTENT_POPUP_ACCOUNT: Mutex<String> = Mutex::new(String::new());
+
+const BLANK_PAGE: &str = "about:blank";
+
+/// Build the reusable popup for WhatsApp-family pages. It is always built
+/// hidden and shows itself once a real page has loaded, so neither a white frame
+/// nor the previous link is ever visible. Closing it only hides it again.
+fn build_content_popup(
+    app: &AppHandle,
+    account_id: &str,
     url: tauri::Url,
-    width: f64,
-    height: f64,
+    size: (f64, f64),
     position: Option<(f64, f64)>,
-    title: &str,
-) {
-    let label = CONTENT_POPUP_LABEL;
-    let mut builder = WebviewWindowBuilder::new(&app, label, WebviewUrl::External(url.clone()))
-        .title(title)
-        .inner_size(width, height)
-        .min_inner_size(320.0, 240.0)
-        .resizable(true)
-        .maximizable(true)
-        .minimizable(true)
-        .closable(true)
-        .visible(true)
-        .focused(true)
-        .user_agent(CHROME_UA);
+) -> tauri::Result<()> {
+    let theme = crate::settings::load(app).theme;
+    let mut builder =
+        WebviewWindowBuilder::new(app, CONTENT_POPUP_LABEL, WebviewUrl::External(url))
+            .title("WhatsNow")
+            .icon(tauri::image::Image::from_bytes(APP_ICON)?)?
+            .inner_size(size.0, size.1)
+            .min_inner_size(320.0, 240.0)
+            .theme(theme.native_theme())
+            .background_color(account_window_background(theme))
+            .visible(false)
+            .user_agent(CHROME_UA)
+            .on_page_load(|window, payload| {
+                if payload.event() == PageLoadEvent::Finished && payload.url().scheme() != "about" {
+                    show_content_popup(&window);
+                }
+            });
     if let Some((x, y)) = position {
         builder = builder.position(x, y);
     }
-    match builder.build() {
-        Ok(window) => {
-            #[cfg(target_os = "windows")]
-            let _ = window.with_webview(enable_media_windows);
-            register_windows_memory_target(&window);
-            crate::dlog::log(&format!(
-                "content popup: created (deferred) for {}",
-                url.host_str().unwrap_or("?"),
-            ));
+    let account = accounts::load(app)
+        .accounts
+        .into_iter()
+        .find(|account| account.id == account_id);
+    if let Some(account) = &account {
+        builder = apply_isolation(builder, account, app);
+    }
+    let window = builder.build()?;
+    *CONTENT_POPUP_ACCOUNT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = account_id.to_string();
+    #[cfg(target_os = "windows")]
+    let _ = window.with_webview(enable_media_windows);
+    register_windows_memory_target(&window);
+    let popup = window.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let _ = popup.hide();
+            let _ = popup.eval(popup_reuse_replace_script(BLANK_PAGE));
         }
-        Err(error) => {
-            crate::dlog::log(&format!("content popup: deferred build failed ({error})"));
-        }
+    });
+    Ok(())
+}
+
+fn show_content_popup(window: &WebviewWindow) {
+    if !window.is_visible().unwrap_or(false) && crate::lock::is_unlocked(window.app_handle()) {
+        let _ = window.show();
+        let _ = window.set_focus();
     }
 }
 
-/// Pre-create the reusable content popup HIDDEN at boot. The on_new_window
-/// handler then only navigates + shows it (no webview construction inside
-/// the NewWindowRequested callback — the 2026-09-17 freeze). Created without
-/// a URL change: it loads about:blank silently and is navigated on demand.
+/// Open a WhatsApp-family link in the popup, in the session of the account that
+/// asked for it. Runs on the main loop, never inside the engine's callback.
+fn open_content_popup(
+    app: &AppHandle,
+    account_id: &str,
+    url: tauri::Url,
+    size: (f64, f64),
+    position: Option<(f64, f64)>,
+) {
+    let title = format!("WhatsNow — {}", url.host_str().unwrap_or("WhatsApp"));
+    let same_account = *CONTENT_POPUP_ACCOUNT
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        == account_id;
+    match app.get_webview_window(CONTENT_POPUP_LABEL) {
+        Some(existing) if same_account => {
+            let _ = existing.set_title(&title);
+            // `navigate()` on an existing window is a silent no-op here; the
+            // page replaces itself instead (proven live, 2026-09-17).
+            let _ = existing.eval(popup_reuse_replace_script(url.as_str()));
+            if existing.is_visible().unwrap_or(false) {
+                let _ = existing.unminimize();
+                let _ = existing.set_focus();
+            }
+            crate::dlog::log("content popup: reused");
+        }
+        other => {
+            if let Some(foreign) = other {
+                let _ = foreign.destroy();
+            }
+            let size = clamped_logical_size(app, size.0, size.1);
+            let (app, account_id) = (app.clone(), account_id.to_string());
+            // Destroying is queued, and the label stays taken until it is done.
+            std::thread::spawn(move || {
+                for _ in 0..40 {
+                    if app.get_webview_window(CONTENT_POPUP_LABEL).is_none() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                match build_content_popup(&app, &account_id, url, size, position) {
+                    Ok(()) => {
+                        if let Some(window) = app.get_webview_window(CONTENT_POPUP_LABEL) {
+                            let _ = window.set_title(&title);
+                        }
+                        crate::dlog::log("content popup: built for the requesting account");
+                    }
+                    Err(error) => {
+                        crate::dlog::log(&format!("content popup: build failed ({error})"));
+                    }
+                }
+            });
+        }
+    }
+    // A page that never finishes loading must not leave the click unanswered.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        if let Some(window) = app.get_webview_window(CONTENT_POPUP_LABEL) {
+            if window.url().is_ok_and(|url| url.scheme() != "about") {
+                show_content_popup(&window);
+            }
+        }
+    });
+}
+
+/// Pre-create the popup hidden at boot, so the first link opens without waiting
+/// for a new webview.
 pub fn ensure_content_popup(app: &AppHandle) {
     if app.get_webview_window(CONTENT_POPUP_LABEL).is_some() {
         return;
     }
-    let builder = WebviewWindowBuilder::new(
-        app,
-        CONTENT_POPUP_LABEL,
-        WebviewUrl::External(tauri::Url::parse("about:blank").expect("valid about:blank")),
-    )
-    .title("WhatsNow")
-    .inner_size(940.0, 640.0)
-    .min_inner_size(320.0, 240.0)
-    .resizable(true)
-    .maximizable(true)
-    .minimizable(true)
-    .closable(true)
-    .visible(false)
-    .focused(false)
-    .user_agent(CHROME_UA);
-    match builder.build() {
-        Ok(window) => {
-            #[cfg(target_os = "windows")]
-            let _ = window.with_webview(enable_media_windows);
-            register_windows_memory_target(&window);
-            crate::dlog::log("content popup: pre-created hidden (freeze-safe popup path)");
-        }
-        Err(error) => {
-            crate::dlog::log(&format!("content popup: pre-creation failed ({error})"));
-        }
+    let blank = tauri::Url::parse(BLANK_PAGE).expect("valid about:blank");
+    match build_content_popup(app, "default", blank, (940.0, 640.0), None) {
+        Ok(()) => crate::dlog::log("content popup: pre-created hidden"),
+        Err(error) => crate::dlog::log(&format!("content popup: pre-creation failed ({error})")),
     }
 }
 
@@ -1736,13 +1854,36 @@ fn register_windows_memory_target(_win: &WebviewWindow) {}
 /// Show + unminimize + focus an account window by its `wa-<id>` label.
 pub fn show_account(app: &AppHandle, label: &str) {
     if let Some(w) = app.get_webview_window(label) {
-        let _ = w.show();
+        present(&w);
         let _ = w.unminimize();
         let _ = w.set_focus();
         // Reassert the same NORMAL policy when restoring an account window.
         #[cfg(all(target_os = "windows", feature = "windows-memory"))]
         let _ = w.with_webview(|webview| {
             let _ = crate::background_media::configure(&webview);
+        });
+    }
+}
+
+/// Bring an account forward, opening its window again when it was closed. The
+/// build runs on its own thread: Windows deadlocks when a window is created
+/// inside a menu or tray event handler.
+pub fn show_or_reopen_account(app: &AppHandle, account_id: &str) {
+    let label = accounts::window_label(account_id);
+    if app.get_webview_window(&label).is_some() {
+        show_account(app, &label);
+        return;
+    }
+    let account = accounts::load(app)
+        .accounts
+        .into_iter()
+        .find(|account| account.id == account_id);
+    if let Some(account) = account {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = open_account_window(&app, &account, false, true) {
+                crate::dlog::log(&format!("account window could not reopen: {error}"));
+            }
         });
     }
 }
@@ -1757,13 +1898,6 @@ pub fn request_notification_target(
     account_id: &str,
     route: &crate::notify::NotificationRoute,
 ) {
-    if let Some(pending) = app.try_state::<PendingNotificationRoutes>() {
-        pending
-            .0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .push((account_id.to_string(), route.clone()));
-    }
     let label = accounts::window_label(account_id);
     let ready = app
         .try_state::<LoadedWindows>()
@@ -1775,18 +1909,29 @@ pub fn request_notification_target(
                 .contains(&label)
         })
         .unwrap_or(false);
+    // Locked with the page already loaded: ask for the password and drop the
+    // route, whichever path (toast, second start) brought it here.
+    if ready && !crate::lock::is_unlocked(app) {
+        crate::lock::show_lock_window(app);
+        return;
+    }
+    if let Some(pending) = app.try_state::<PendingNotificationRoutes>() {
+        pending
+            .0
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .push((account_id.to_string(), route.clone()));
+    }
+    if app.get_webview_window(&label).is_none() {
+        show_or_reopen_account(app, account_id);
+        return;
+    }
     if ready {
         // Bring the account window forward FIRST: WhatsApp's chat list needs a
         // visible (or at least restored) window for row clicks to register —
         // a tray-hidden window can swallow the routing's clicks, which is why
         // toast clicks used to land on whatever chat was already open.
-        if let Some(window) = app.get_webview_window(&label) {
-            let _ = window.show();
-            let _ = window.set_focus();
-            if window.is_minimized().unwrap_or(false) {
-                let _ = window.unminimize();
-            }
-        }
+        show_account(app, &label);
         drain_pending_notification_routes(app, &label);
     }
 }
@@ -1896,44 +2041,8 @@ fn drain_pending_navigations_into(app: &AppHandle, label: &str, urls: &[String])
     }
 }
 
-/// DEEP-LINK FALLBACK builder. Kept unit-pinned: the emission contract below
-/// is the guardrail that caught the 2026-09-17 silent-no-op bug (an IIFE
-/// followed by a bare string literal = SyntaxError = the whole delivery
-/// never ran). The production drain path uses deep_link_open_by_phone_script
-/// (the bridge is always injected by the time queued links drain).
-#[cfg(test)]
-fn whatsapp_soft_navigation_script(url: &str) -> String {
-    let url_json = serde_json::to_string(url).unwrap_or_else(|_| "\"\"".into());
-    // DEEP-LINK FALLBACK builder (kept for the unit test that pins the
-    // emission contract below; the production drain path uses
-    // deep_link_open_by_phone_script). It opens the target through the REAL
-    // window.open so the shell's popup host receives
-    // it. Live forensics (2026-09-17, DEVELOPMENT_LOG §2.10) proved the
-    // in-page route concept impossible: WhatsApp Web keeps chats OUT of the
-    // URL (/send?phone always bounces home), so the correct delivery for any
-    // family URL — before the bridge exists — is the same mechanism the
-    // bridge uses: window.open into the reusable content popup.
-    // NOTE on the IIFE: the old emission built `(function(url){...})"url";`
-    // — a string literal directly after the function expression = a
-    // SyntaxError that made the ENTIRE script a silent no-op. The call
-    // operator with parentheses (`)("url");`) is mandatory.
-    let mut js = String::new();
-    js.push_str("(function(url){");
-    js.push_str("try {");
-    js.push_str("window.open(url, '_blank');");
-    js.push_str("} catch (e) {}");
-    js.push_str("})");
-    js.push('(');
-    js.push_str(&url_json);
-    js.push(')');
-    js.push(';');
-    js
-}
-
 /// The script that drives a deep link through the bridge's open-by-phone
 /// flow (row match → trusted click; unlisted number → native New chat search).
-/// Kept next to the fallback builder so both delivery
-/// contracts stay unit-pinned side by side.
 fn deep_link_open_by_phone_script(phone: &str, text: Option<&str>) -> String {
     let phone_json = serde_json::to_string(phone).unwrap_or_else(|_| "\"\"".into());
     let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "null".into());
@@ -2083,7 +2192,7 @@ pub fn dispatch_trusted_click(_window: &WebviewWindow, _x: i32, _y: i32) -> bool
 }
 
 /// Show the active (last-focused) account window. Falls back to the first existing
-/// account window, then the settings window.
+/// account window, then to opening the first account again.
 pub fn show_active(app: &AppHandle) {
     // If the app is locked, any "reveal" request shows the lock screen, never an
     // account window. Covers tray click, global shortcut, single-instance, macOS Reopen.
@@ -2108,17 +2217,10 @@ pub fn show_active(app: &AppHandle) {
         show_account(app, &label);
         return;
     }
-    // Last resort: the settings window.
-    if let Some(w) = app.get_webview_window("settings") {
-        let _ = w.show();
-        let _ = w.set_focus();
+    // Every account window was closed: open the first account again.
+    if let Some(account) = accounts::load(app).accounts.first() {
+        show_or_reopen_account(app, &account.id);
     }
-}
-
-/// Backwards-compatible shim: single-instance + macOS Reopen call this; it now
-/// targets the active account.
-pub fn show_main(app: &AppHandle) {
-    show_active(app);
 }
 
 /// What a toggle should do given the active window's visibility.
@@ -2150,7 +2252,8 @@ pub fn toggle_active(app: &AppHandle) {
     let visible = label
         .as_ref()
         .and_then(|l| app.get_webview_window(l))
-        .map(|w| w.is_visible().unwrap_or(false));
+        // Windows calls a minimized window visible; a toggle must bring it back.
+        .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false));
     match toggle_decision(visible) {
         ToggleAct::Hide => {
             if let Some(l) = label {
@@ -2314,6 +2417,10 @@ pub fn reveal_settings_window(app: &AppHandle) {
 
 /// Opens (or focuses) the local settings window.
 pub fn open_settings_window(app: &AppHandle) {
+    if !crate::lock::is_unlocked(app) {
+        crate::lock::show_lock_window(app);
+        return;
+    }
     if let Some(w) = app.get_webview_window("settings") {
         // Settings opens centred on the cursor's monitor every single time.
         center_on_monitor(&w, 0);
@@ -2356,6 +2463,8 @@ pub fn open_settings_window(app: &AppHandle) {
         .decorations(false)
         .shadow(true)
         .skip_taskbar(true)
+        // A normal window can never rise above a topmost chat window.
+        .always_on_top(settings.always_on_top)
         .theme(settings.theme.native_theme())
         .background_color(settings_window_background(settings.theme))
         .initialization_script(format!(
@@ -2383,10 +2492,33 @@ mod tests {
         ensure_download_destination, external_web_url, is_whatsapp_call_url, mime_for, plan_drop,
         settings_theme_bootstrap, settings_version_bootstrap, settings_window_background,
         stream_chunks, summarize_skips, toggle_decision, whatsapp_family_host,
-        whatsapp_popup_allowed, whatsapp_soft_navigation_script, DropSkips, StreamAbort, ToggleAct,
-        CHROME_UA, DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX, MAX_DROP_FILES,
+        whatsapp_popup_allowed, DropSkips, StreamAbort, ToggleAct, CHROME_UA, DROP_CHUNK_BYTES,
+        DROP_MSG_CHUNK_SUFFIX, MAX_DROP_FILES,
     };
     use crate::settings::AppTheme;
+
+    #[test]
+    fn a_first_load_never_uncovers_a_locked_or_already_open_window() {
+        assert!(super::reveal_allowed(false, true));
+        assert!(!super::reveal_allowed(true, true), "already in use");
+        assert!(!super::reveal_allowed(false, false), "locked");
+    }
+
+    #[test]
+    fn closing_the_last_window_quits_only_without_close_to_tray() {
+        assert!(super::exits_on_close(false, 0));
+        assert!(!super::exits_on_close(false, 1));
+        assert!(!super::exits_on_close(true, 0));
+    }
+
+    #[test]
+    fn the_saved_maximized_state_is_read_per_window() {
+        let states = r#"{"wa-default":{"maximized":true},"wa-acct-1":{"maximized":false}}"#;
+        assert!(super::was_maximized(states, "wa-default"));
+        assert!(!super::was_maximized(states, "wa-acct-1"));
+        assert!(!super::was_maximized(states, "wa-acct-2"));
+        assert!(!super::was_maximized("damaged", "wa-default"));
+    }
 
     #[test]
     fn caption_colors_match_the_chat_theme_palettes() {
@@ -2523,38 +2655,6 @@ mod tests {
         assert!(!external_web_url(&whatsapp));
         assert!(external_web_url(&external));
         assert!(!external_web_url(&file));
-    }
-
-    #[test]
-    fn deep_link_fallback_script_is_valid_js_and_opens_the_popup_host() {
-        // 2026-09-17 GUARDRAIL: the old script emitted `(function(url){...})
-        // "url";` — a string literal directly after a function expression =
-        // SyntaxError = the ENTIRE deep-link delivery was a silent no-op
-        // (the live CDP session proved it: the eval never ran). The emitted
-        // script must be (a) syntactically valid JS and (b) route through
-        // the REAL window.open so the shell's popup host receives the URL —
-        // /send?phone has NO in-app route (WhatsApp keeps chats out of the
-        // URL), so any in-page navigation trick is dead on arrival.
-        let script =
-            whatsapp_soft_navigation_script("https://web.whatsapp.com/send?phone=6281234567890");
-        // Valid JS: the IIFE is CALLED with parentheses around the argument.
-        assert!(script.contains("})(\""), "IIFE must be invoked: `)(url);`");
-        assert!(script.ends_with(");"));
-        // Sanity: balanced parens (a cheap SyntaxError tripwire).
-        let open = script.matches('(').count();
-        let close = script.matches(')').count();
-        assert_eq!(
-            open, close,
-            "unbalanced parens = SyntaxError = silent no-op"
-        );
-        // It goes through window.open — the popup host path.
-        assert!(script.contains("window.open(url, '_blank')"));
-        // No in-page navigation tricks remain (all proven dead live).
-        assert!(!script.contains("pushState"));
-        assert!(!script.contains("a.click()"));
-        assert!(!script.contains("location.href = url"));
-        // The URL is embedded JSON-quoted.
-        assert!(script.contains("\"https://web.whatsapp.com/send?phone=6281234567890\""));
     }
 
     #[test]

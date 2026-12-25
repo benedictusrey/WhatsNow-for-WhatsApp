@@ -128,6 +128,53 @@ pub fn lock_to_tray(app: &AppHandle) {
     lock_with_visibility(app, false);
 }
 
+/// Show this window again once the user unlocks (its page finished loading while
+/// the app was locked).
+pub fn show_after_unlock(app: &AppHandle, label: &str) {
+    if let Some(state) = app.try_state::<LockState>() {
+        let mut hidden = state.hidden.lock().unwrap_or_else(|e| e.into_inner());
+        if !hidden.iter().any(|known| known == label) {
+            hidden.push(label.to_string());
+        }
+    }
+}
+
+/// What the idle watcher should do. A running call is in use even when nobody
+/// touches the mouse, and an app that sits in the tray must not put its password
+/// prompt over whatever the user is watching. Pure and unit-tested.
+#[derive(Debug, PartialEq, Eq)]
+pub enum IdleLock {
+    Wait,
+    Quiet,
+    Prompt,
+}
+
+pub fn idle_lock_decision(call_open: bool, on_screen: bool) -> IdleLock {
+    match (call_open, on_screen) {
+        (true, _) => IdleLock::Wait,
+        (false, false) => IdleLock::Quiet,
+        (false, true) => IdleLock::Prompt,
+    }
+}
+
+/// Lock because the computer was idle.
+pub fn lock_when_idle(app: &AppHandle) {
+    let windows = app.webview_windows();
+    let call_open = windows
+        .keys()
+        .any(|label| label.starts_with(crate::call_window::LABEL_PREFIX));
+    let on_screen = windows.iter().any(|(label, window)| {
+        should_hide(label)
+            && window.is_visible().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(false)
+    });
+    match idle_lock_decision(call_open, on_screen) {
+        IdleLock::Wait => {}
+        IdleLock::Quiet => lock_to_tray(app),
+        IdleLock::Prompt => lock_now(app),
+    }
+}
+
 /// Unlock the app: mark unlocked, destroy the lock window, and restore the windows
 /// that were visible when we locked (or fall back to the active account).
 pub fn unlock(app: &AppHandle) {
@@ -140,11 +187,16 @@ pub fn unlock(app: &AppHandle) {
         let _ = w.destroy();
     }
     let hidden = std::mem::take(&mut *state.hidden.lock().unwrap_or_else(|e| e.into_inner()));
-    if hidden.is_empty() {
-        crate::window::show_active(app);
-    } else {
-        for label in hidden {
-            crate::window::show_account(app, &label);
+    // Bring back what was open, then raise one window instead of all in turn.
+    for label in &hidden {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.show();
+        }
+    }
+    crate::window::show_active(app);
+    if hidden.iter().any(|label| label == "settings") {
+        if let Some(settings) = app.get_webview_window("settings") {
+            let _ = settings.set_focus();
         }
     }
 }
@@ -217,6 +269,14 @@ mod tests {
         assert_eq!(backoff_secs(9), 16);
         assert_eq!(backoff_secs(10), 30);
         assert_eq!(backoff_secs(u32::MAX), 30);
+    }
+
+    #[test]
+    fn idle_lock_waits_for_calls_and_stays_quiet_in_the_tray() {
+        assert_eq!(idle_lock_decision(true, true), IdleLock::Wait);
+        assert_eq!(idle_lock_decision(true, false), IdleLock::Wait);
+        assert_eq!(idle_lock_decision(false, false), IdleLock::Quiet);
+        assert_eq!(idle_lock_decision(false, true), IdleLock::Prompt);
     }
 
     #[test]

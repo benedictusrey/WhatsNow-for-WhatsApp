@@ -59,7 +59,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 return;
             }
             if let Some(acct_id) = id.strip_prefix("acct:") {
-                crate::window::show_account(app, &accounts::window_label(acct_id));
+                crate::window::show_or_reopen_account(app, acct_id);
                 return;
             }
             match id {

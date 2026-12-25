@@ -68,11 +68,11 @@ pub fn run() {
             }
             // A whatsapp:// deep link from another app (Start menu Run dialog,
             // share sheets, other apps): focus the chat window and navigate it
-            // to the normalized web.whatsapp.com URL. Falls back to show_main
-            // when the link cannot be converted (still just raises the app).
+            // to the normalized web.whatsapp.com URL. A link that cannot be
+            // converted still raises the app.
             if let Some(raw) = crate::protocol::deep_link_in_args(&args) {
                 crate::dlog::log("single-instance: whatsapp:// deep link");
-                window::show_main(app);
+                window::show_active(app);
                 if let Some(url) = crate::protocol::deep_link_url(&raw) {
                     window::navigate_active_account(app, &url);
                 }
@@ -82,7 +82,7 @@ pub fn run() {
             // global-hotkey path on Wayland, where in-process X11 grabs don't fire)
             // toggles the active window. Otherwise a 2nd launch raises it, except an
             // autostart relaunch carrying --minimized (stay hidden in the tray).
-            // Both toggle_active and show_main defer to the lock screen when locked,
+            // Both toggle_active and show_active defer to the lock screen when locked,
             // so neither can bypass the app lock.
             if args.iter().any(|a| a == "--test-ui") {
                 window::run_ui_diagnostic(app);
@@ -120,7 +120,7 @@ pub fn run() {
             } else if args.iter().any(|a| a == "--toggle") {
                 window::toggle_active(app);
             } else if !args.iter().any(|a| a == "--minimized") {
-                window::show_main(app);
+                window::show_active(app);
             }
         }));
     }
@@ -139,17 +139,14 @@ pub fn run() {
                 // POSITION is excluded as well (2.7.0): windows are centred on the
                 // cursor's monitor when they open, so a position saved on a removed
                 // or rearranged monitor can never strand a window off-screen. Size
-                // and the maximized state are still restored.
+                // is restored here; the maximized state is restored with the
+                // first show (window::present), because maximizing a hidden
+                // window makes Windows flash it.
                 tauri_plugin_window_state::Builder::default()
                     // Call stages are transient: stale saved geometry must not
                     // override their opener-monitor fit on the next call.
-                    .with_filter(|label| !label.starts_with("wa-call-"))
-                    .with_state_flags(
-                        tauri_plugin_window_state::StateFlags::all()
-                            & !tauri_plugin_window_state::StateFlags::VISIBLE
-                            & !tauri_plugin_window_state::StateFlags::DECORATIONS
-                            & !tauri_plugin_window_state::StateFlags::POSITION,
-                    )
+                    .with_filter(|label| !label.starts_with(call_window::LABEL_PREFIX))
+                    .with_state_flags(tauri_plugin_window_state::StateFlags::SIZE)
                     .build(),
             )
             .plugin(
@@ -175,6 +172,7 @@ pub fn run() {
         .manage(window::LoadedWindows(Default::default()))
         .manage(window::PendingNotificationRoutes(Default::default()))
         .manage(window::PendingNavigations(Default::default()))
+        .manage(window::PendingMaximize::default())
         .invoke_handler(tauri::generate_handler![
             commands::activate_notification_window,
             commands::clear_chat_notifications,
@@ -265,8 +263,9 @@ pub fn run() {
             let open_hidden = start_hidden || lock_on_launch;
 
             // Open every account window so each one receives messages/notifications.
-            for a in &f.accounts {
-                window::open_account_window(handle, a, open_hidden)?;
+            // Only the first may take the keyboard when its page is ready.
+            for (index, a) in f.accounts.iter().enumerate() {
+                window::open_account_window(handle, a, open_hidden, index == 0)?;
             }
 
             // Pre-create the reusable content popup HIDDEN (freeze fix
@@ -332,7 +331,7 @@ pub fn run() {
                         .unwrap_or(false);
                     if idle_ok {
                         let h = idle_handle.clone();
-                        let _ = idle_handle.run_on_main_thread(move || lock::lock_now(&h));
+                        let _ = idle_handle.run_on_main_thread(move || lock::lock_when_idle(&h));
                     }
                 });
             }
@@ -342,6 +341,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building WhatsNow")
         .run(|app_handle, event| {
+            #[cfg(desktop)]
+            if matches!(&event, tauri::RunEvent::Exit) {
+                window::save_maximized_state(app_handle);
+            }
             #[cfg(windows)]
             if matches!(&event, tauri::RunEvent::Exit) {
                 if let Some(identity) =
@@ -359,7 +362,7 @@ pub fn run() {
             } = &event
             {
                 if !*has_visible_windows {
-                    window::show_main(app_handle);
+                    window::show_active(app_handle);
                 }
             }
             #[cfg(not(target_os = "macos"))]

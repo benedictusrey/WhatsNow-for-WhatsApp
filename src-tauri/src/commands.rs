@@ -242,7 +242,9 @@ fn settings_shortcut_allowed(caller_label: &str) -> bool {
 /// Open WhatsNow Settings from the button WhatsNow adds to the chat-list header.
 /// It takes no arguments and does exactly one thing: show the local Settings
 /// window (the same call as the tray menu). Async so the window is created off
-/// the synchronous-command path, as the other window-opening commands do.
+/// the synchronous-command path, as the other window-opening commands do. The
+/// lock, password and biometric commands are `command(async)` for the same reason:
+/// a Windows Hello prompt or a password hash must not freeze every window.
 #[tauri::command]
 pub async fn open_whatsnow_settings(
     window: tauri::Window,
@@ -258,7 +260,7 @@ pub async fn open_whatsnow_settings(
 
 /// Reveal an account window only after its page-side toast route has finished.
 /// The remote caller may activate only its own `wa-<id>` window.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn activate_notification_window(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -578,7 +580,7 @@ pub async fn add_account(
     let acct = accounts::add(&mut f, name);
     accounts::save(&app, &f).map_err(|e| e.to_string())?;
 
-    crate::window::open_new_account_window(&app, &acct).map_err(|e| e.to_string())?;
+    crate::window::open_account_window(&app, &acct, false, true).map_err(|e| e.to_string())?;
     crate::tray::rebuild_menu(&app);
 
     Ok(AccountView {
@@ -675,7 +677,7 @@ pub fn set_account_notifications(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn open_account(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -689,14 +691,13 @@ pub fn open_account(
     let Some(acct) = f.accounts.iter().find(|a| a.id == id) else {
         return Err(format!("unknown account: {id}"));
     };
-    // Open the window if it was closed, then show + focus it.
-    if app
-        .get_webview_window(&accounts::window_label(&acct.id))
-        .is_none()
-    {
-        crate::window::open_account_window(&app, acct, false).map_err(|e| e.to_string())?;
+    // A closed account opens again and reveals itself once its page has loaded.
+    let label = accounts::window_label(&acct.id);
+    if app.get_webview_window(&label).is_some() {
+        crate::window::show_account(&app, &label);
+    } else {
+        crate::window::open_account_window(&app, acct, false, true).map_err(|e| e.to_string())?;
     }
-    crate::window::show_account(&app, &accounts::window_label(&acct.id));
     // Track as the active account.
     if let Some(active) = app.try_state::<ActiveAccount>() {
         *active.lock().unwrap_or_else(|e| e.into_inner()) = accounts::window_label(&acct.id);
@@ -721,7 +722,7 @@ pub struct LockStatus {
 
 /// Read-only status for BOTH the settings window and the lock screen. Never returns
 /// the password hash. Allowed from any non-remote window, even while locked.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn get_lock_status(window: tauri::Window, app: tauri::AppHandle) -> Result<LockStatus, String> {
     if is_remote(&window) {
         return Err("forbidden".into());
@@ -744,7 +745,7 @@ pub fn get_lock_status(window: tauri::Window, app: tauri::AppHandle) -> Result<L
 
 /// Enable the lock by setting the first password. Errors if already enabled (use
 /// `change_app_lock_password`). Runs only from an unlocked, local window.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_app_lock_password(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -772,7 +773,7 @@ pub fn set_app_lock_password(
     Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn change_app_lock_password(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -799,7 +800,7 @@ pub fn change_app_lock_password(
     applock::save(&app, &c).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn disable_app_lock(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -841,7 +842,7 @@ pub fn set_app_lock_options(
 
 /// Enable/disable biometric. Enabling requires the lock to be set, the platform to
 /// report Available, and one successful test authentication.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn set_biometric_enabled(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -871,7 +872,7 @@ pub fn set_biometric_enabled(
 }
 
 /// Manual "Lock now" from the settings window.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn lock_app(window: tauri::Window, app: tauri::AppHandle) -> Result<(), String> {
     if is_remote(&window) {
         return Err("forbidden".into());
@@ -884,7 +885,7 @@ pub fn lock_app(window: tauri::Window, app: tauri::AppHandle) -> Result<(), Stri
 }
 
 /// Unlock with the password. Lock-window only; works while locked (no require_unlocked).
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unlock_password(
     window: tauri::Window,
     app: tauri::AppHandle,
@@ -913,7 +914,7 @@ pub fn unlock_password(
 }
 
 /// Unlock with biometric. Lock-window only; works while locked.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn unlock_biometric(window: tauri::Window, app: tauri::AppHandle) -> Result<bool, String> {
     if !lock::is_lock_window(&window) {
         return Err("forbidden".into());

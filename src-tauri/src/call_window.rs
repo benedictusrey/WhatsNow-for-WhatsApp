@@ -4,6 +4,9 @@ use std::time::Instant;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder, Wry};
 
+/// Every call window is labelled `wa-call-<n>`.
+pub const LABEL_PREFIX: &str = "wa-call-";
+
 pub fn initial_url() -> tauri::Url {
     tauri::Url::parse("about:blank").expect("valid blank popup URL")
 }

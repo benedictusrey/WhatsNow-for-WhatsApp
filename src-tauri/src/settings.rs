@@ -316,17 +316,7 @@ pub fn apply(app: &AppHandle, prev: Option<&Settings>, s: &Settings) -> Option<S
                     crate::dlog::log(&format!(
                         "appearance: theme={:?} doodles={}",
                         s.theme,
-                        !matches!(
-                            s.theme,
-                            AppTheme::Midnight
-                                | AppTheme::Forest
-                                | AppTheme::Graphite
-                                | AppTheme::Ocean
-                                | AppTheme::Blush
-                                | AppTheme::Lavender
-                                | AppTheme::Candy
-                                | AppTheme::Aurora
-                        ),
+                        crate::window::caption_colors(s.theme).is_none(),
                     ));
                     if let Err(error) = window.eval(chat_appearance_script(s.theme, s.chat_doodles))
                     {
@@ -335,6 +325,13 @@ pub fn apply(app: &AppHandle, prev: Option<&Settings>, s: &Settings) -> Option<S
                         ));
                     }
                 }
+            }
+        }
+
+        if on_top_changed {
+            // Last, so an open Settings window ends above the topmost chat window.
+            if let Some(window) = app.get_webview_window("settings") {
+                let _ = window.set_always_on_top(s.always_on_top);
             }
         }
 
