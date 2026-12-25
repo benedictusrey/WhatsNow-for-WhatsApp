@@ -42,7 +42,8 @@ A design and reliability update. Created and maintained by
   one and gives up after 8 seconds instead of jumping later.
 - **Removing an account or resetting the app** now really deletes the stored
   WhatsApp session, and finishes at the next start if a file was still in use.
-- Settings saves what you are typing before it closes, no longer reads an emptied
+- Settings saves what you are typing before it closes (also with Alt+F4), shows a
+  failed save instead of closing over it, no longer reads an emptied
   auto-lock field as "off", and keeps the keyboard focus when accounts refresh.
 - Settings opens in front when chat windows are kept on top.
 

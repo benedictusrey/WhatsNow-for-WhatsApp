@@ -878,6 +878,12 @@ pub fn set_biometric_enabled(
         if !crate::biometric::authenticate(&app, "Enable biometric unlock for WhatsNow")? {
             return Err("biometric test did not succeed".into());
         }
+        // The password or the lock options may have changed while the prompt was
+        // open: write only this one choice onto the current file.
+        c = applock::load(&app);
+        if !c.is_active() {
+            return Err("set an app-lock password first".into());
+        }
     }
     c.biometric_enabled = enabled;
     applock::save(&app, &c).map_err(|e| e.to_string())

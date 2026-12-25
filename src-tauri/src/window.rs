@@ -52,25 +52,44 @@ fn queue_saved_maximize(app: &AppHandle, label: &str) {
     }
 }
 
-/// Save which windows are maximized; called once when the app exits. Skipped
-/// while a window still waits for its first show: it would be saved as "not
-/// maximized" although nobody changed it.
+/// Mark `labels` as maximized in the saved window states. Pure, unit-tested.
+fn keep_maximized(saved_states: &str, labels: &HashSet<String>) -> Option<String> {
+    let mut states: serde_json::Value = serde_json::from_str(saved_states).ok()?;
+    for label in labels {
+        if let Some(state) = states.get_mut(label).and_then(|s| s.as_object_mut()) {
+            state.insert("maximized".into(), true.into());
+        }
+    }
+    serde_json::to_string_pretty(&states).ok()
+}
+
+/// Save which windows are maximized; called once when the app exits. A window
+/// that was never shown would be saved as "not maximized" although nobody
+/// changed it, so its earlier state is written back.
 pub fn save_maximized_state(app: &AppHandle) {
     use tauri_plugin_window_state::{AppHandleExt, StateFlags};
-    let waiting = app.try_state::<PendingMaximize>().is_some_and(|pending| {
-        !pending
-            .0
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .is_empty()
-    });
-    if !waiting {
-        let _ = app.save_window_state(StateFlags::SIZE | StateFlags::MAXIMIZED);
+    let _ = app.save_window_state(StateFlags::SIZE | StateFlags::MAXIMIZED);
+    let Some(pending) = app.try_state::<PendingMaximize>() else {
+        return;
+    };
+    let waiting = pending.0.lock().unwrap_or_else(|error| error.into_inner());
+    if waiting.is_empty() {
+        return;
+    }
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let file = dir.join(app.filename());
+    if let Some(states) = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|states| keep_maximized(&states, &waiting))
+    {
+        let _ = std::fs::write(file, states);
     }
 }
 
 /// Show an account window, already maximized when that is how it was left.
-fn present(window: &WebviewWindow) {
+pub(crate) fn present(window: &WebviewWindow) {
     let maximize = window
         .try_state::<PendingMaximize>()
         .is_some_and(|pending| {
@@ -1621,9 +1640,14 @@ fn build_content_popup(
 }
 
 fn show_content_popup(window: &WebviewWindow) {
-    if !window.is_visible().unwrap_or(false) && crate::lock::is_unlocked(window.app_handle()) {
+    if window.is_visible().unwrap_or(false) {
+        return;
+    }
+    if crate::lock::is_unlocked(window.app_handle()) {
         let _ = window.show();
         let _ = window.set_focus();
+    } else {
+        crate::lock::show_after_unlock(window.app_handle(), CONTENT_POPUP_LABEL);
     }
 }
 
@@ -2421,6 +2445,10 @@ pub fn reveal_settings_window(app: &AppHandle) {
     }
 }
 
+/// Whether the next close request really closes Settings (its page has saved).
+pub(crate) static SETTINGS_MAY_CLOSE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// Opens (or focuses) the local settings window.
 pub fn open_settings_window(app: &AppHandle) {
     if !crate::lock::is_unlocked(app) {
@@ -2487,9 +2515,35 @@ pub fn open_settings_window(app: &AppHandle) {
             // can never re-attach the OS title bar.
             let _ = window.set_decorations(false);
         });
-    if let Err(error) = builder.build() {
-        crate::dlog::log(&format!("settings window creation failed: {error}"));
-    }
+    SETTINGS_MAY_CLOSE.store(false, std::sync::atomic::Ordering::Release);
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            crate::dlog::log(&format!("settings window creation failed: {error}"));
+            return;
+        }
+    };
+    let settings_window = window.clone();
+    window.on_window_event(move |event| match event {
+        // Alt+F4 or the taskbar: let the page save what is being typed first. A
+        // second request always closes, so a broken page cannot hold the window.
+        tauri::WindowEvent::CloseRequested { api, .. }
+            if !SETTINGS_MAY_CLOSE.swap(true, std::sync::atomic::Ordering::AcqRel) =>
+        {
+            api.prevent_close();
+            let _ = settings_window.eval("closeWindow()");
+            // Later edits are saved first again.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                SETTINGS_MAY_CLOSE.store(false, std::sync::atomic::Ordering::Release);
+            });
+        }
+        // Back from the taskbar: its button there was only for being minimized.
+        tauri::WindowEvent::Focused(true) if !settings_window.is_minimized().unwrap_or(false) => {
+            let _ = settings_window.set_skip_taskbar(true);
+        }
+        _ => {}
+    });
 }
 
 #[cfg(test)]
@@ -2526,6 +2580,18 @@ mod tests {
         assert!(!super::was_maximized(states, "wa-acct-1"));
         assert!(!super::was_maximized(states, "wa-acct-2"));
         assert!(!super::was_maximized("damaged", "wa-default"));
+    }
+
+    #[test]
+    fn a_window_that_was_never_shown_stays_maximized_next_time() {
+        let saved =
+            r#"{"wa-default":{"maximized":false,"width":9},"wa-acct-1":{"maximized":false}}"#;
+        let pending = ["wa-acct-1".to_string(), "gone".to_string()].into();
+        let kept = super::keep_maximized(saved, &pending).unwrap();
+        assert!(super::was_maximized(&kept, "wa-acct-1"));
+        assert!(!super::was_maximized(&kept, "wa-default"));
+        assert!(kept.contains("\"width\": 9") && !kept.contains("gone"));
+        assert!(super::keep_maximized("damaged", &pending).is_none());
     }
 
     #[test]

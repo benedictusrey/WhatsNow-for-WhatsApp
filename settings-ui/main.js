@@ -57,14 +57,23 @@ function platformDefaultHotkey() {
 
 // --- Idle auto-close ------------------------------------------------------
 
+let closeWarned = false;
+let lockSaveFailed = false;
+
 // Save what is still being typed, then close through the same Rust command as
-// the account windows' buttons.
+// the account windows' buttons. Rust also calls this for Alt+F4.
 async function closeWindow() {
   document.activeElement?.blur();
   await Promise.race([
     Promise.allSettled([autosave.flush(), lockSave]),
     new Promise((resolve) => setTimeout(resolve, 1500)),
   ]);
+  // Show a failed save once instead of closing over it.
+  if ((autosave.hasFailed() || lockSaveFailed) && !closeWarned) {
+    closeWarned = true;
+    renderSaveStatus({ state: "error" });
+    return;
+  }
   invoke("window_control", { action: "close" }).catch(() => window.close());
 }
 
@@ -186,6 +195,7 @@ function renderSaveStatus(status) {
   const retry = $("save_retry");
   window.clearTimeout(pillFadeTimer);
   box.dataset.state = status.state;
+  if (status.state === "saving") closeWarned = false;
   retry.hidden = status.state !== "error";
   switch (status.state) {
     case "pending":
@@ -671,7 +681,10 @@ function renameAccount(account) {
 function removeAccount(account) {
   return openDialog({
     title: `Remove “${account.display_name}”?`,
-    message: "Its local WhatsApp session is deleted from this computer. Your chats stay on your phone.",
+    // macOS owns the session store; WhatsNow cannot delete it there.
+    message: detectPlatform() === "macos"
+      ? "It is removed from WhatsNow. To end its session, log it out on your phone under Linked devices. Your chats stay on your phone."
+      : "Its local WhatsApp session is deleted from this computer. Your chats stay on your phone.",
     confirmLabel: "Remove account",
     danger: true,
     submit: async () => {
@@ -891,12 +904,17 @@ function readLockOptions() {
 function saveLockOptions() {
   const options = readLockOptions();
   const key = JSON.stringify(options);
-  if (key === savedLockOptions) return;
+  if (key === savedLockOptions && !lockSaveFailed) return;
   showInlineError("lock_options_error", "");
-  lockSave = trackSave(() => invoke("set_app_lock_options", options), saveLockOptions).then((ok) => {
-    if (ok) savedLockOptions = key;
-    else showInlineError("lock_options_error", "Lock options could not be saved. Try again.");
-  });
+  savedLockOptions = key;
+  // One after the other, so the last choice is the one that stays.
+  lockSave = lockSave
+    .then(() => trackSave(() => invoke("set_app_lock_options", options), saveLockOptions))
+    .then((ok) => {
+      lockSaveFailed = !ok;
+      if (ok) return;
+      showInlineError("lock_options_error", "Lock options could not be saved. Try again.");
+    });
 }
 
 function changePassword() {

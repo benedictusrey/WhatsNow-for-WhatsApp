@@ -115,6 +115,7 @@
       load,
       isDisabled: () => disabled,
       hasPending: () => hasKeys(pending) || timer !== null,
+      hasFailed: () => failedPatch !== null,
     };
   }
 

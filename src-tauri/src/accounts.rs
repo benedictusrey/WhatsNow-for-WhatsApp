@@ -251,39 +251,49 @@ pub fn delete_profile(app: &AppHandle, id: &str) {
 
 /// Finish account removals from the previous run. Call before building windows.
 pub fn finish_pending_deletions(app: &AppHandle) {
-    let default_store = if cfg!(windows) {
-        app.path()
-            .app_local_data_dir()
-            .ok()
-            .map(|dir| dir.join("EBWebView"))
-    } else {
-        None
+    let (Ok(profiles), Ok(data)) = (profiles_dir(app), app.path().app_local_data_dir()) else {
+        return;
     };
-    if let Ok(profiles) = profiles_dir(app) {
-        purge_marked_profiles(&profiles, default_store.as_deref());
+    purge_marked_profiles(&profiles, Some(&default_store(&data, cfg!(windows))));
+}
+
+/// Where the default account's session lives: WebView2 keeps it in one folder,
+/// WebKitGTK spreads it over the data folder, beside the other accounts.
+fn default_store(data: &Path, webview2: bool) -> Vec<PathBuf> {
+    if webview2 {
+        return vec![data.join("EBWebView")];
     }
+    std::fs::read_dir(data)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.file_name().is_some_and(|name| name != "profiles"))
+        .collect()
 }
 
 /// Delete every profile that carries a marker, and only those: an unmarked
 /// folder is a signed-in account, even when accounts.json is missing. Returns how
 /// many are still waiting. `default_store` is where the default account lives.
-fn purge_marked_profiles(profiles: &Path, default_store: Option<&Path>) -> usize {
+fn purge_marked_profiles(profiles: &Path, default_store: Option<&[PathBuf]>) -> usize {
     let mut waiting = 0;
     for entry in std::fs::read_dir(profiles).into_iter().flatten().flatten() {
         let name = entry.file_name();
         let Some(id) = name.to_str().and_then(|n| n.strip_suffix(DELETE_MARKER)) else {
             continue;
         };
-        let target = match (id, default_store) {
-            ("default", Some(store)) => store.to_path_buf(),
+        let targets = match (id, default_store) {
+            ("default", Some(store)) => store.to_vec(),
             ("default", None) => {
                 waiting += 1;
                 continue;
             }
-            _ => profiles.join(id),
+            _ => vec![profiles.join(id)],
         };
-        let _ = std::fs::remove_dir_all(&target);
-        if target.exists() {
+        for target in &targets {
+            let _ = std::fs::remove_dir_all(target).or_else(|_| std::fs::remove_file(target));
+        }
+        if targets.iter().any(|target| target.exists()) {
             waiting += 1;
         } else {
             let _ = std::fs::remove_file(entry.path());
@@ -378,12 +388,13 @@ mod tests {
             std::fs::create_dir_all(profiles.join(dir).join("EBWebView")).unwrap();
         }
         std::fs::create_dir_all(&store).unwrap();
+        let stores = default_store(&root, true);
 
-        assert_eq!(purge_marked_profiles(&profiles, Some(&store)), 0);
+        assert_eq!(purge_marked_profiles(&profiles, Some(&stores)), 0);
         assert!(profiles.join("acct-1").exists(), "nothing was marked");
 
         std::fs::write(profiles.join("acct-1.delete"), b"").unwrap();
-        assert_eq!(purge_marked_profiles(&profiles, Some(&store)), 0);
+        assert_eq!(purge_marked_profiles(&profiles, Some(&stores)), 0);
         assert!(!profiles.join("acct-1").exists());
         assert!(!profiles.join("acct-1.delete").exists());
         assert!(profiles.join("acct-2").exists(), "other accounts stay");
@@ -395,8 +406,17 @@ mod tests {
             1,
             "waits for a start"
         );
-        assert_eq!(purge_marked_profiles(&profiles, Some(&store)), 0);
+        assert_eq!(purge_marked_profiles(&profiles, Some(&stores)), 0);
         assert!(!store.exists());
+
+        // WebKitGTK: folders and files beside "profiles" are the default session.
+        std::fs::create_dir_all(root.join("storage")).unwrap();
+        std::fs::write(root.join("cookies"), b"x").unwrap();
+        std::fs::write(profiles.join("default.delete"), b"").unwrap();
+        let stores = default_store(&root, false);
+        assert_eq!(purge_marked_profiles(&profiles, Some(&stores)), 0);
+        assert!(!root.join("storage").exists() && !root.join("cookies").exists());
+        assert!(profiles.join("acct-2").exists(), "other accounts stay");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -190,7 +190,7 @@ pub fn unlock(app: &AppHandle) {
     // Bring back what was open, then raise one window instead of all in turn.
     for label in &hidden {
         if let Some(window) = app.get_webview_window(label) {
-            let _ = window.show();
+            crate::window::present(&window);
         }
     }
     crate::window::show_active(app);

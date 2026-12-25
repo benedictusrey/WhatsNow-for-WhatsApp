@@ -107,7 +107,13 @@ pub fn run(window: &WebviewWindow, action: &Action) -> tauri::Result<()> {
         }
         Action::ToggleMaximize if window.is_maximized()? => window.unmaximize(),
         Action::ToggleMaximize => window.maximize(),
-        Action::Close => window.close(),
+        Action::Close => {
+            // Only the Settings page asks for this, after saving its last edits.
+            if window.label() == "settings" {
+                crate::window::SETTINGS_MAY_CLOSE.store(true, std::sync::atomic::Ordering::Release);
+            }
+            window.close()
+        }
     }
 }
 
