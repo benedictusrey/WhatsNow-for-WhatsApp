@@ -10,7 +10,6 @@ fn main() {
         "get_notification_status",
         "get_productivity_status",
         "get_settings",
-        "get_theme",
         "list_accounts",
         "lock_app",
         "notification_click",
@@ -34,6 +33,7 @@ fn main() {
         "test_notification",
         "unlock_biometric",
         "unlock_password",
+        "window_control",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(app_manifest);
     tauri_build::try_build(attributes).expect("failed to prepare the WhatsNow desktop build");

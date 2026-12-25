@@ -1,7 +1,7 @@
 use crate::accounts::{self, ActiveAccount, UnreadMap};
 use crate::applock::{self, AppLockConfig};
 use crate::lock;
-use crate::settings::{AppTheme, Settings};
+use crate::settings::Settings;
 use serde::Serialize;
 use tauri::Manager;
 
@@ -258,6 +258,17 @@ pub async fn open_whatsnow_settings(
     Ok(())
 }
 
+/// The Minimize, Maximize and Close buttons WhatsNow draws itself. A page can
+/// only control the window it is in.
+#[tauri::command]
+pub fn window_control(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    if !accounts::is_account_label(window.label()) && window.label() != "settings" {
+        return Err("forbidden".into());
+    }
+    let action = crate::titlebar::Action::parse(&action).ok_or("unknown window action")?;
+    crate::titlebar::run(&window, &action).map_err(|e| e.to_string())
+}
+
 /// Reveal an account window only after its page-side toast route has finished.
 /// The remote caller may activate only its own `wa-<id>` window.
 #[tauri::command(async)]
@@ -322,9 +333,12 @@ pub fn set_profile_name(
     // The title and the tray menu show the typed label when there is one, so a
     // newly discovered profile name only changes them while no label is set.
     if let Some(account) = accounts_file.accounts.iter().find(|a| a.id == account_id) {
-        window
-            .set_title(&format!("WhatsNow — {}", accounts::display_name(account)))
-            .map_err(|error| error.to_string())?;
+        if let Some(window) = app.get_webview_window(window.label()) {
+            crate::titlebar::set_title(
+                &window,
+                &format!("WhatsNow — {}", accounts::display_name(account)),
+            );
+        }
     }
     crate::tray::rebuild_menu(&app);
     Ok(())
@@ -376,14 +390,6 @@ pub fn get_settings(window: tauri::Window, app: tauri::AppHandle) -> Result<Sett
     }
     lock::require_unlocked(&app)?;
     Ok(crate::settings::load(&app))
-}
-
-#[tauri::command]
-pub fn get_theme(window: tauri::Window, app: tauri::AppHandle) -> Result<AppTheme, String> {
-    if is_remote(&window) {
-        return Err("forbidden".into());
-    }
-    Ok(crate::settings::load(&app).theme)
 }
 
 #[tauri::command]
@@ -652,7 +658,10 @@ pub fn rename_account(
 
     if let Some(w) = app.get_webview_window(&accounts::window_label(&id)) {
         if let Some(account) = f.accounts.iter().find(|account| account.id == id) {
-            let _ = w.set_title(&format!("WhatsNow — {}", accounts::display_name(account)));
+            crate::titlebar::set_title(
+                &w,
+                &format!("WhatsNow — {}", accounts::display_name(account)),
+            );
         }
     }
     crate::tray::rebuild_menu(&app);

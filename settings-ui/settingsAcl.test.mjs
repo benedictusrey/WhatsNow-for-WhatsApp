@@ -39,6 +39,24 @@ for (const command of lockCommands) {
   );
 }
 
+// Local pages get only the window permissions they use, never the whole core set.
+const corePermissions = (set) => [...set].filter((name) => name.startsWith("core:")).sort();
+assert.deepEqual(corePermissions(settingsPermissions), [
+  "core:window:allow-internal-toggle-maximize",
+  "core:window:allow-is-maximized",
+  "core:window:allow-start-dragging",
+]);
+assert.deepEqual(corePermissions(lockPermissions), ["core:window:allow-start-dragging"]);
+const titlebarSource = await readFile(
+  new URL("../src-tauri/resources/titlebar.js", import.meta.url),
+  "utf8",
+);
+assert.ok(
+  titlebarSource.includes('invoke("window_control"') &&
+    (await capabilityPermissions("main-remote.json")).has("allow-window-control"),
+  "main-remote.json must permit the window buttons",
+);
+
 const buildScript = await readFile(
   new URL("../src-tauri/build.rs", import.meta.url),
   "utf8",

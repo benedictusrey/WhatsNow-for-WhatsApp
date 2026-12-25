@@ -20,6 +20,7 @@ mod lock;
 mod notify;
 mod protocol;
 mod settings;
+mod titlebar;
 mod tray;
 mod window;
 
@@ -185,9 +186,9 @@ pub fn run() {
             commands::set_unread_count,
             commands::set_profile_name,
             commands::open_external_url,
+            commands::window_control,
             commands::dlog,
             commands::get_settings,
-            commands::get_theme,
             commands::set_settings,
             commands::get_productivity_status,
             commands::set_focus_mode,

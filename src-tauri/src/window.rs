@@ -214,12 +214,6 @@ fn is_whatsapp_call_url(url: &tauri::Url) -> bool {
     })
 }
 
-/// A new-window child must not navigate before the engine attaches its opener.
-/// See Tauri's on_new_window example and WebView2 SetNewWindow requirements.
-fn call_popup_initial_url() -> tauri::Url {
-    crate::call_window::initial_url()
-}
-
 /// Open a validated web URL through the operating system.
 ///
 /// This delegates browser selection to Windows/macOS/Linux. When no default
@@ -390,7 +384,8 @@ pub fn open_account_window(
     let icon = tauri::image::Image::from_bytes(APP_ICON)?;
     let current_settings = crate::settings::load(app);
     let initialization_script = format!(
-        "{BRIDGE_JS}\n{CHAT_THEME_JS}\n{SETTINGS_SHORTCUT_JS}\n{}",
+        "{}\n{BRIDGE_JS}\n{CHAT_THEME_JS}\n{SETTINGS_SHORTCUT_JS}\n{}",
+        crate::titlebar::page_script(),
         crate::settings::chat_appearance_script(
             current_settings.theme,
             current_settings.chat_doodles,
@@ -420,6 +415,7 @@ pub fn open_account_window(
                 let handle = fallback_app.clone();
                 let _ = fallback_app.run_on_main_thread(move || {
                     if let Some(w) = handle.get_webview_window(&fallback_label) {
+                        crate::titlebar::choose_frame(&w);
                         reveal_account_window(&w, cascade, focus, "by fallback timer");
                     }
                 });
@@ -433,6 +429,9 @@ pub fn open_account_window(
         .title(format!("WhatsNow — {}", accounts::display_name(account)))
         .inner_size(1100.0, 800.0)
         .min_inner_size(560.0, 480.0)
+        // Windows draws no frame: titlebar.rs replaces it.
+        .decorations(!crate::titlebar::ENABLED)
+        .shadow(true)
         .icon(icon)?
         .user_agent(CHROME_UA)
         .background_color(account_window_background(current_settings.theme))
@@ -613,8 +612,10 @@ pub fn open_account_window(
                     current.theme,
                     current.chat_doodles,
                 ));
+                crate::titlebar::sync(&window);
             }
             if payload.event() == PageLoadEvent::Finished {
+                crate::titlebar::choose_frame(&window);
                 // The bridge is now injected in this window: remember it so
                 // queued toast routes can apply, and drain anything waiting.
                 if let Some(loaded) = window.app_handle().try_state::<LoadedWindows>() {
@@ -736,6 +737,7 @@ pub fn open_account_window(
     });
 
     register_focus_listener(app, &win);
+    crate::titlebar::follow_window_state(&win);
     register_windows_memory_target(&win);
     register_drop_handler(&win);
     enable_webview_media(&win);
@@ -2422,6 +2424,8 @@ pub fn open_settings_window(app: &AppHandle) {
         return;
     }
     if let Some(w) = app.get_webview_window("settings") {
+        let _ = w.set_skip_taskbar(true);
+        let _ = w.unminimize();
         // Settings opens centred on the cursor's monitor every single time.
         center_on_monitor(&w, 0);
         let _ = w.show();
@@ -2805,7 +2809,7 @@ mod tests {
 
     #[test]
     fn call_child_starts_blank_until_the_engine_attaches_the_opener() {
-        assert_eq!(super::call_popup_initial_url().as_str(), "about:blank");
+        assert_eq!(crate::call_window::initial_url().as_str(), "about:blank");
     }
 
     #[test]

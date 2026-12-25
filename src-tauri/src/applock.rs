@@ -252,6 +252,7 @@ mod tests {
             use std::os::windows::fs::OpenOptionsExt;
             let held = std::fs::OpenOptions::new()
                 .create(true)
+                .truncate(true)
                 .write(true)
                 .share_mode(0)
                 .open(local.join("EBWebView/Cookies"))

@@ -4,8 +4,8 @@
   "description": "Local IPC for the settings window.",
   "windows": ["settings"],
   "permissions": [
-    "core:default",
-    "core:window:allow-close",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-is-maximized",
     "core:window:allow-start-dragging",
     "allow-add-account",
     "allow-change-app-lock-password",
@@ -28,6 +28,7 @@
     "allow-set-focus-mode",
     "allow-set-settings",
     "allow-settings-ready",
-    "allow-test-notification"
+    "allow-test-notification",
+    "allow-window-control"
   ]
 }
