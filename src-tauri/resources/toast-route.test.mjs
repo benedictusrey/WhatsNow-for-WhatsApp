@@ -103,23 +103,24 @@ function makeHarness() {
     makeRow("true_6280000000000@s.whatsapp.net", "Mom", { pinned: true }, 0),
     makeRow("true_6281234567890@s.whatsapp.net", "Alice", {}, 1),
   ];
+  // Virtual clock: timers run in time order and Date.now() follows them, so the
+  // route's deadlines behave as they do in a browser, without real waiting.
   const timers = [];
+  let clock = 0;
+  let nextTimer = 1;
   const fakeSetTimeout = (fn, ms) => {
-    timers.push({ fn, ms });
-    return timers.length;
+    timers.push({ id: nextTimer, fn, at: clock + (ms || 0) });
+    return nextTimer++;
   };
-  const fakeClearTimeout = () => {};
+  const fakeClearTimeout = (id) => {
+    const index = timers.findIndex((timer) => timer.id === id);
+    if (index !== -1) timers.splice(index, 1);
+  };
   const fakeClearInterval = () => {};
   const fakeSetInterval = () => 0;
-  // Date.now jumps forward on every call so the 12 s notification warmup gate
-  // (armedAt = eval-time now + 12000) is already passed by the first
-  // nativeNotify call, and the verifyClick timeout check never stalls on real
-  // wall-clock time.
-  let nowTick = 0;
   const fakeDate = class {
     static now() {
-      nowTick += 100000;
-      return 1_700_000_000_000 + nowTick;
+      return 1_700_000_000_000 + clock;
     }
   };
 
@@ -255,30 +256,27 @@ function makeHarness() {
   const params = Object.keys(sandboxGlobals);
   const fn = new Function(...params, `"use strict";\n${bridgeSrc}`);
   fn(...params.map((k) => sandboxGlobals[k]));
+  clock += 13000; // past the 12 s start-up silence
   return {
     window,
     state,
     invokes,
     rows,
     timers,
-    // Run every pending timer in order (one pass; returns false when nothing ran).
-    flush() {
-      const pending = timers.splice(0);
-      for (const t of pending) t.fn();
-      return pending.length > 0;
-    },
-    // Date.now() in this harness advances ~100000ms per call, so a
-    // wall-clock deadline is meaningless; run until the timer queue drains
-    // (capped to stay bounded) and flush microtasks between batches so the
-    // trusted-click promise chains and the async search fallback settle.
+    // Advance the clock by `ms`, letting promise chains settle between timers.
     async runTimers(ms) {
-      let budget = Math.max(10, Math.floor(ms / 5));
-      while (budget-- > 0 && timers.length) {
-        const pending = timers.splice(0);
-        for (const t of pending) t.fn();
-        await sleep(0);
+      const settle = () => new Promise((resolve) => setImmediate(resolve));
+      const end = clock + ms;
+      await settle();
+      for (;;) {
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        if (!timers.length || timers[0].at > end) break;
+        const timer = timers.shift();
+        clock = Math.max(clock, timer.at);
+        timer.fn();
+        await settle();
       }
-      await sleep(0);
+      clock = end;
     },
     resetState() {
       state.headerTitle = "";
@@ -438,6 +436,28 @@ async function testClickThatDoesNotStickRetries() {
   assert(h.state.headerTitle === "Alice", "conversation header ends on the sender");
 }
 
+async function testNewerToastReplacesTheRunningSearch() {
+  console.log("a second toast click ends the first search; a hopeless one ends in time");
+  const h = makeHarness();
+  h.resetState();
+  const first = h.window.__whatsnowOpenNotificationTarget({ chatTitle: "Nobody" });
+  await h.runTimers(500);
+  const second = h.window.__whatsnowOpenNotificationTarget({
+    chatTitle: "Alice",
+    chatId: "true_6281234567890@s.whatsapp.net",
+  });
+  assert(await first === false, "the older route stops");
+  await h.runTimers(3000);
+  assert(await second === true, "the newer route opens its chat");
+  assert(h.state.headerTitle === "Alice", "nothing steals the chat back");
+
+  h.resetState();
+  let result = null;
+  h.window.__whatsnowOpenNotificationTarget({ chatTitle: "Nobody" }).then((v) => (result = v));
+  await h.runTimers(8100);
+  assert(result === false, "an unknown chat gives up within eight seconds");
+}
+
 async function testGiantWrapperRowIsNotClicked() {
   console.log("a giant list wrapper containing the title is NOT the click target");
   const h = makeHarness();
@@ -524,6 +544,7 @@ const tests = [
   testUnknownChatGivesUp,
   testEmptyRouteFinishesImmediately,
   testClickThatDoesNotStickRetries,
+  testNewerToastReplacesTheRunningSearch,
   testGiantWrapperRowIsNotClicked,
   testHighlightStyleInjected,
 ];

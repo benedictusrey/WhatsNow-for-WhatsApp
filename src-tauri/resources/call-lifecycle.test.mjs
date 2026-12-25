@@ -7,7 +7,7 @@ const source = readFileSync(new URL("./call-lifecycle.js", import.meta.url), "ut
 
 // A tiny fake DOM and a manual clock: enough to drive
 // the watcher without a browser.
-function harness({ hostname = "call.whatsapp.com", pathname = "/ABC" } = {}) {
+function harness({ hostname = "call.whatsapp.com", pathname = "/ABC", early = false } = {}) {
   let now = 0;
   let nextId = 1;
   const timers = new Map();
@@ -33,7 +33,11 @@ function harness({ hostname = "call.whatsapp.com", pathname = "/ABC" } = {}) {
     createElement: makeElement,
   };
 
+  if (early) document.documentElement = null;
+  const floating = { window: null, addEventListener() {} };
+
   const window = {
+    documentPictureInPicture: floating,
     setTimeout(fn, ms) { const id = nextId++; timers.set(id, { fn, at: now + ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
     close() { closes.push(now); },
@@ -61,7 +65,7 @@ function harness({ hostname = "call.whatsapp.com", pathname = "/ABC" } = {}) {
     now = end;
   };
   const splash = () => documentElement.children.find((c) => c.id === "whatsnow-call-splash");
-  return { window, document, state, closes, observers, advance, splash };
+  return { window, document, documentElement, floating, state, closes, observers, advance, splash };
 }
 
 // Non-call pages are never touched.
@@ -150,6 +154,27 @@ for (const options of [
   h.advance(300);
   h.advance(10_000);
   assert.equal(h.closes.length, 0);
+}
+
+// The script can start before <html> exists: the frame appears with it.
+{
+  const h = harness({ early: true });
+  assert.equal(h.splash(), undefined);
+  h.document.documentElement = h.documentElement;
+  h.observers[0]();
+  assert.ok(h.splash(), "the connecting frame appears as soon as <html> exists");
+}
+// A call moved into its own floating window leaves an empty page, not an ended call.
+{
+  const h = harness();
+  h.state.content = true;
+  h.observers[0]();
+  h.advance(300);
+  h.floating.window = {};
+  h.state.content = false;
+  h.observers[0]();
+  h.advance(10_000);
+  assert.equal(h.closes.length, 0, "a floating call keeps its window");
 }
 
 console.log("Call window lifecycle regressions passed.");

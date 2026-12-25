@@ -408,7 +408,7 @@
 
   var repairObserver = null;
   var activeTheme = "system";
-  var readyListenerPending = false;
+  var rootObserver = null;
 
   function markTheme(normalized) {
     var document = root.document;
@@ -461,19 +461,16 @@
     activeTheme = normalized;
     if (!root.document) return normalized;
     if (!root.document.documentElement) {
-      if (
-        !readyListenerPending &&
-        typeof root.document.addEventListener === "function"
-      ) {
-        readyListenerPending = true;
-        root.document.addEventListener(
-          "DOMContentLoaded",
-          function applyPendingTheme() {
-            readyListenerPending = false;
-            apply(activeTheme);
-          },
-          { once: true },
-        );
+      // The script can run before <html> exists. Apply as soon as it does:
+      // waiting for DOMContentLoaded painted the wrong colours first.
+      if (!rootObserver && typeof root.MutationObserver === "function") {
+        rootObserver = new root.MutationObserver(function () {
+          if (!root.document.documentElement) return;
+          rootObserver.disconnect();
+          rootObserver = null;
+          apply(activeTheme);
+        });
+        rootObserver.observe(root.document, { childList: true });
       }
       return normalized;
     }

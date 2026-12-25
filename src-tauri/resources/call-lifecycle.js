@@ -55,10 +55,16 @@
   // --- Call UI: splash until it paints, close if it vanishes afterwards. ----
   var populated = false;
   var splash = null;
+  var splashShown = false;
   var splashTimer = null;
+
+  // The call can move into its own always-on-top window; the page it left
+  // behind is empty then, but the call is running.
+  var floating = root.documentPictureInPicture;
 
   function hasContent() {
     try {
+      if (floating && floating.window) return true;
       return !!(root.document.body && root.document.body.querySelector(CONTENT));
     } catch (e) {
       return true; // when unsure, assume the call UI is there
@@ -67,7 +73,7 @@
 
   function showSplash() {
     var doc = root.document;
-    if (!doc || !doc.documentElement || !doc.createElement) return;
+    if (splashShown || !doc || !doc.documentElement || !doc.createElement) return;
     try {
       var layer = doc.createElement("div");
       layer.id = "whatsnow-call-splash";
@@ -98,6 +104,7 @@
         );
       }
       splash = layer;
+      splashShown = true;
       splashTimer = setTimer(hideSplash, SPLASH_MAX_MS);
     } catch (e) {
       splash = null;
@@ -133,6 +140,7 @@
 
   var checkTimer = null;
   function scheduleCheck() {
+    showSplash(); // <html> may not have existed when this script started
     if (checkTimer !== null) return;
     checkTimer = setTimer(function () {
       checkTimer = null;
@@ -150,6 +158,11 @@
     } catch (e) {}
   }
   scheduleCheck();
+  if (floating && floating.addEventListener) {
+    floating.addEventListener("enter", function (event) {
+      event.window.addEventListener("pagehide", scheduleCheck);
+    });
+  }
 
   root.__whatsnowCallLifecycle = Object.freeze({
     // Test hooks only: no behavior hangs off them.

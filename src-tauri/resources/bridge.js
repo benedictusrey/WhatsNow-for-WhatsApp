@@ -77,128 +77,6 @@
     );
   }
 
-  // SEAMLESS deep linking: WhatsApp Web is a client-side-routed SPA —
-  // web.whatsapp.com/send?phone=… is just another internal route. A hard
-  // location.href assignment tears the whole app down (blank screen → boot
-  // → composer, several seconds). The SEAMLESS move goes through the SAME
-  // mechanism WhatsApp's own UI uses for in-chat link clicks: a synthetic
-  // same-origin anchor click, which the SPA's link interceptor handles as a
-  // pure client-side route — the app, chat list, and media cache stay alive.
-  //
-  // NOT a pushState+popstate pulse: pulsing popstate DIRECTLY crashes
-  // WhatsApp's router on the /send route (verified live 2026-09-15 — React
-  // unmounted the entire shell, leaving only the themed background: the
-  // "black window" the user screenshotted). The click path is the one the
-  // app itself exercises on every in-chat link, so it is the safe contract.
-  //
-  // Safety: the anchor is appended, clicked, and removed — never inserted
-  // into the visible layout. If the URL did not change (router refused the
-  // route, app mid-boot) the promise REJECTS and every caller falls back to
-  // the hard navigation, so the link ALWAYS lands.
-  // Route acceptance is judged STRUCTURALLY, not by string equality: the
-  // SPA's router may normalize the accepted route (trailing slash, re-ordered
-  // or extra query params). A strict href comparison would declare a
-  // successful seamless move a failure and needlessly hard-reload — the
-  // exact class of bug this design exists to prevent. Same origin + path
-  // (trailing slash tolerated); /send routes additionally match on the
-  // phone number, which is the identity of the destination.
-  function sameWhatsAppRoute(targetUrl) {
-    try {
-      var target = new URL(String(targetUrl), window.location.href);
-      var current = new URL(String(window.location.href));
-      if (target.origin !== current.origin) return false;
-      var targetPath = String(target.pathname).replace(/\/+$/, "");
-      var currentPath = String(current.pathname).replace(/\/+$/, "");
-      if (targetPath !== currentPath) return false;
-      if (/^\/send\b/.test(targetPath)) {
-        var wanted = target.searchParams.get("phone") || "";
-        var got = current.searchParams.get("phone") || "";
-        return wanted === got;
-      }
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
-  function softNavigate(targetUrl) {
-    return new Promise(function (resolve, reject) {
-      try {
-        if (sameWhatsAppRoute(targetUrl)) {
-          resolve("same");
-          return;
-        }
-        var a = window.document.createElement("a");
-        // setAttribute, not the href property: the attribute form cannot
-        // throw on ANY DOM (read-only IDL shims in exotic shells would).
-        a.setAttribute("href", targetUrl);
-        a.style.display = "none";
-        window.document.body.appendChild(a);
-        a.click();
-        // Cleanup is best-effort: a throw here (exotic shells) must never
-        // fail the soft path — the route was already handed to the router.
-        try {
-          window.document.body.removeChild(a);
-        } catch (eCleanup) {}
-        // Give the SPA's link interceptor its tick. If the route was not
-        // taken (URL unchanged after 700ms), the caller hard-navigates.
-        window.setTimeout(function () {
-          if (sameWhatsAppRoute(targetUrl)) {
-            resolve("soft");
-          } else {
-            reject(new Error("soft navigation not taken"));
-          }
-        }, 700);
-      } catch (e) {
-        reject(e);
-      }
-    });
-  }
-
-  // Every in-page family navigation goes through this: try the seamless SPA
-  // route first; on any soft-navigation failure fall back to the classic
-  // hard navigation (full reload) so the link ALWAYS lands. The fallback is
-  // itself guarded — a location assignment can throw in exotic states. The
-  // shell-collapse watchdog runs on every soft attempt (see watchShell).
-  function softNavigateOrHard(targetUrl) {
-    watchShell(targetUrl);
-    softNavigate(targetUrl).catch(function () {
-      try {
-        window.location.href = targetUrl;
-      } catch (e) {}
-    });
-  }
-
-  // SHELL COLLAPSE WATCHDOG: the seamless move must never leave a dead app
-  // behind. If the SPA ever collapses (router crash, React unmount — the
-  // live 2026-09-15 "black window" incident), the app root loses its
-  // content while the URL stays right. Detect the empty shell within a few
-  // seconds and recover with the classic hard navigation (full reload),
-  // which rebuilds the app on the SAME route — the deep link still lands,
-  // just the slow way. Heartbeat only while the deep-link move is in
-  // flight and shortly after; zero steady-state cost.
-  function watchShell(targetUrl) {
-    var checks = 0;
-    var timer = window.setInterval(function () {
-      checks++;
-      var root = window.document.getElementById("app") || window.document.getElementById("main") || window.document.body;
-      var text = root ? String(root.textContent || "").trim() : "";
-      var hasUI =
-        !!window.document.querySelector(
-          "#side, [data-testid='chat-list'], canvas, [data-testid='conversation-panel-wrapper']"
-        );
-      if (hasUI || text) {
-        if (checks > 12) window.clearInterval(timer);
-        return;
-      }
-      // Dead shell AND nothing rendered anywhere: force the recovery reload.
-      window.clearInterval(timer);
-      try {
-        window.location.href = targetUrl;
-      } catch (e) {}
-    }, 400);
-  }
-
   try {
     document.addEventListener(
       "click",
@@ -248,17 +126,7 @@
           // noopener popup's URL (proven live: about:blank, opener severed
           // — the original wa.me vanish). A plain "_blank" reaches Rust's
           // on_new_window.
-          if (typeof nativeWindowOpen === "function") {
-            nativeWindowOpen.call(
-              window,
-              (host === "wa.me" && waMeSendUrl(resolved)) || resolved.href,
-              "_blank"
-            );
-          } else {
-            softNavigateOrHard(
-              (host === "wa.me" && waMeSendUrl(resolved)) || resolved.href
-            );
-          }
+          nativeWindowOpen.call(window, resolved.href, "_blank");
           return;
         }
         // Ordinary web link: the operating system's browser flow (the
@@ -355,6 +223,26 @@
     );
   }
 
+  // Chats, contacts and messages. Nothing inside one is ever a promotion, and a
+  // container that holds one is never part of a promotion card.
+  var CHAT_ITEM_SELECTOR =
+    "[data-testid='cell-frame-container'], [role='row'], [role='listitem'], [data-id]";
+
+  // The login page and the chat list both offer WhatsApp's own Windows app.
+  // These cards have stable names, so CSS hides them before the first paint and
+  // nothing on the page moves afterwards; the text sweep below covers the rest.
+  try {
+    var promoSheet = new CSSStyleSheet();
+    promoSheet.replaceSync(
+      "[data-testid^='download-native-client']," +
+        "div:has(> div > div > div > button[data-testid='download-native-client-button'])," +
+        "#side a[href*='whatsapp.com/download']," +
+        "#side a[href*='apps.microsoft.com']," +
+        "#side a[href^='ms-windows-store:']{display:none!important}"
+    );
+    document.adoptedStyleSheets = document.adoptedStyleSheets.concat(promoSheet);
+  } catch (e) {}
+
   function hideOfficialAppPromos() {
     if (!document.querySelectorAll) return 0;
     var scopes = document.querySelectorAll(
@@ -367,12 +255,16 @@
       for (var index = 0; index < candidates.length; index++) {
         var candidate = candidates[index];
         if (!isOfficialAppPromo(candidate)) continue;
+        if (candidate.closest(CHAT_ITEM_SELECTOR) || candidate.querySelector(CHAT_ITEM_SELECTOR)) {
+          continue;
+        }
         var card = candidate;
         for (var depth = 0; depth < 4; depth++) {
           var parent = card.parentElement;
           if (
             !parent ||
             parent === scope ||
+            parent.querySelector(CHAT_ITEM_SELECTOR) ||
             String(parent.textContent || "").replace(/\s+/g, " ").trim().length > 360
           ) {
             break;
@@ -653,14 +545,14 @@
     // Begin with the wallpaper layer suppressed so a saved personality theme
     // cannot flash WhatsApp's doodles while its settings are being loaded.
     applyDoodlePreference();
-    if (!document.documentElement && document.addEventListener) {
-      document.addEventListener(
-        "DOMContentLoaded",
-        function applyDoodlesAfterDocumentReady() {
-          applyDoodlePreference();
-        },
-        { once: true }
-      );
+    if (!document.documentElement && typeof MutationObserver === "function") {
+      // This script can run before <html> exists. Apply as soon as it does:
+      // waiting for DOMContentLoaded showed the wrong wallpaper first.
+      new MutationObserver(function (records, observer) {
+        if (!document.documentElement) return;
+        observer.disconnect();
+        applyDoodlePreference();
+      }).observe(document, { childList: true });
     }
   } catch (e) {}
 
@@ -1319,13 +1211,18 @@
     return outcome;
   };
 
+  // One route at a time: a second toast click ends the first search instead of
+  // fighting it for the search box and the open chat.
+  var ROUTE_DEADLINE_MS = 8000;
+  var endCurrentRoute = null;
   window.__whatsnowOpenNotificationTarget = function (route) {
     route = route || {};
+    if (endCurrentRoute) endCurrentRoute();
     return new Promise(function (resolve) {
       var attempts = 0;
       var searching = false;
       var completed = false;
-      var verifyClick = function (opened) {
+      var verifyClick = function () {
         // WhatsApp may take a moment to render the clicked conversation. Wait
         // briefly for the header to match; if it never does, the click did not
         // land and the retry loop must continue.
@@ -1337,7 +1234,7 @@
             return;
           }
           if (Date.now() - started >= 1500) {
-            openChat();
+            scheduleRetry();
             return;
           }
           window.setTimeout(pollHeader, 120);
@@ -1346,6 +1243,8 @@
       var finish = function (opened, method) {
         if (completed) return;
         completed = true;
+        endCurrentRoute = null;
+        window.clearTimeout(deadline);
         if (searching) clearNotificationSearch();
         invoke("dlog", {
           msg:
@@ -1414,7 +1313,7 @@
             clickNotificationChatRow(row).then(function (clicked) {
               if (completed) return;
               if (clicked) {
-                verifyClick(true);
+                verifyClick();
               } else {
                 scheduleRetry();
               }
@@ -1424,8 +1323,13 @@
           scheduleRetry();
         });
       };
-      if (!route.chatId && !route.chatTitle) {
+      var giveUp = function () {
         finish(false, "");
+      };
+      var deadline = window.setTimeout(giveUp, ROUTE_DEADLINE_MS);
+      endCurrentRoute = giveUp;
+      if (!route.chatId && !route.chatTitle) {
+        giveUp();
         return;
       }
       openChat();
@@ -1614,7 +1518,8 @@
   //    unread badges. Recent WhatsApp builds do not consistently put the count
   //    in <title>, which left the native tray/taskbar badge at zero. Only an
   //    integer crosses the IPC boundary; no contact name or message text does.
-  // Read only the logged-in user's Profile > Name, then let Rust persist it
+  // Read only the logged-in user's own name from WhatsApp's local contact
+  // store (never by opening or clicking its panels), then let Rust persist it
   // per account and set `WhatsNow — <name>`. No phone number, contact list,
   // chat, or message content crosses IPC.
   var lastProfileName = "";
@@ -1690,16 +1595,15 @@
     return ids;
   }
 
+  var HEAVY_PROBE_MS = 60 * 1000;
   var profileStorageRunning = false;
   var profileStorageLastAttempt = 0;
   function resolveProfileNameFromStorage() {
     try {
       var now = Date.now();
-      if (
-        lastProfileName ||
-        profileStorageRunning ||
-        now - profileStorageLastAttempt < 4000
-      ) {
+      // Until the name is known look often, then once a minute for a rename.
+      var gap = lastProfileName ? HEAVY_PROBE_MS : 4000;
+      if (profileStorageRunning || now - profileStorageLastAttempt < gap) {
         return;
       }
       profileStorageLastAttempt = now;
@@ -1770,131 +1674,6 @@
     } catch (e) {
       profileStorageRunning = false;
     }
-  }
-
-  function visibleProfileName() {
-    if (!document.querySelectorAll) return "";
-    var fields = document.querySelectorAll(
-      'input, [contenteditable="true"][role="textbox"], [contenteditable="true"]'
-    );
-    for (var index = 0; index < fields.length; index++) {
-      var field = fields[index];
-      var descriptor = String(
-        (field.getAttribute &&
-          (field.getAttribute("aria-label") ||
-            field.getAttribute("title") ||
-            field.getAttribute("data-testid") ||
-            field.getAttribute("name"))) ||
-          ""
-      );
-      var nearby = field.parentElement && field.parentElement.textContent;
-      if (
-        !/(?:your|profile|push)?\s*name/i.test(descriptor) &&
-        !/^\s*name\b/i.test(String(nearby || ""))
-      ) {
-        continue;
-      }
-      var value =
-        typeof field.value === "string" ? field.value : field.textContent;
-      var name = normalizeProfileName(value);
-      if (name) return name;
-    }
-
-    // In view mode WhatsApp renders the value as text beside an exact "Name"
-    // label instead of an editable field. Keep this lookup local to that row and
-    // reject explanatory prose so a chat/contact name cannot be selected.
-    var labels = document.querySelectorAll("label, span, div");
-    for (var labelIndex = 0; labelIndex < labels.length; labelIndex++) {
-      if (String(labels[labelIndex].textContent || "").trim() !== "Name") continue;
-      var scope = labels[labelIndex].parentElement;
-      for (var depth = 0; depth < 3 && scope; depth++, scope = scope.parentElement) {
-        var candidates = scope.querySelectorAll(
-          'input, [contenteditable="true"], [dir="auto"]'
-        );
-        for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
-          var candidateElement = candidates[candidateIndex];
-          if (candidateElement.contains && candidateElement.contains(labels[labelIndex])) {
-            continue;
-          }
-          var candidateValue =
-            typeof candidateElement.value === "string"
-              ? candidateElement.value
-              : candidateElement.textContent;
-          var candidateName = normalizeProfileName(candidateValue);
-          if (
-            candidateName &&
-            !/[.!?]\s/.test(candidateName) &&
-            !/username|visible to|contacts|pin/i.test(candidateName)
-          ) {
-            return candidateName;
-          }
-        }
-      }
-    }
-    return "";
-  }
-
-  var profileDiscoveryStarted = false;
-  var profileDiscoveryAttempts = 0;
-  function requestProfileDiscovery() {
-    if (
-      lastProfileName ||
-      profileDiscoveryStarted ||
-      profileDiscoveryAttempts >= 3 ||
-      !document.querySelectorAll
-    ) {
-      return;
-    }
-    var controls = document.querySelectorAll(
-      'button, [role="button"], [aria-label], [title]'
-    );
-    var you = null;
-    for (var index = 0; index < controls.length; index++) {
-      var label = String(
-        (controls[index].getAttribute &&
-          (controls[index].getAttribute("aria-label") ||
-            controls[index].getAttribute("title"))) ||
-          controls[index].textContent ||
-          ""
-      )
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase();
-      if (label === "you") {
-        you = controls[index];
-        break;
-      }
-    }
-    if (!you) {
-      return;
-    }
-
-    var alreadyVisible = visibleProfileName();
-    if (alreadyVisible) {
-      reportProfileName(alreadyVisible);
-      return;
-    }
-
-    profileDiscoveryStarted = true;
-    profileDiscoveryAttempts++;
-    invoke("dlog", { msg: "profile-title: opening You panel read-only" });
-    // Opening this local panel is read-only. Close it again after two bounded
-    // reads so the user's previous chat remains the visible workspace.
-    you.click();
-    setTimeout(function () {
-      var name = visibleProfileName();
-      invoke("dlog", { msg: "profile-title: first panel read=" + Boolean(name) });
-      reportProfileName(name);
-    }, 500);
-    setTimeout(function () {
-      var name = visibleProfileName();
-      invoke("dlog", { msg: "profile-title: second panel read=" + Boolean(name) });
-      reportProfileName(name);
-      if (you.isConnected !== false) you.click();
-      if (!lastProfileName) {
-        profileDiscoveryStarted = false;
-      }
-    }, 1100);
   }
 
   window.__whatsnowProfileProbe = Object.freeze({
@@ -1980,6 +1759,7 @@
   var UNREAD_ROW_SELECTOR = '[data-testid="cell-frame-container"], [role="row"]';
   var MUTED_ICON_SELECTOR = '[data-icon*="muted" i], [data-testid*="muted" i]';
   var UNREAD_SETTLE_MS = 3000;
+  var SETTLE_LIMIT_MS = 60 * 1000;
   var CLEAR_THROTTLE_MS = 2000;
 
   function unreadRowFor(badge) {
@@ -2069,11 +1849,15 @@
   }
 
   // Pure decision core (no DOM access), exposed for tests. `snapshot` is
-  // { listRendered, scrolled, rows: [{ key, title, unread, muted, top }] }.
+  // { listRendered, scrolled, total, rows: [{ key, title, unread, muted, top }] };
+  // `total` is the count in the page title, 0 when the title has none.
   function createUnreadTracker() {
     var previous = Object.create(null);
     var titles = Object.create(null);
     var listSeenAt = 0;
+    var settleFrom = 0;
+    var settleRows = "";
+    var lastTotal = 0;
     var baselined = false;
     function rowTop(row) {
       return typeof row.top === "function" ? row.top() : row.top;
@@ -2093,15 +1877,27 @@
       update: function (snapshot, now) {
         var result = { notify: null, clear: [], baselined: false };
         if (!snapshot.listRendered) return result;
-        if (!listSeenAt) listSeenAt = now;
+        if (!listSeenAt) listSeenAt = settleFrom = now;
         var current = Object.create(null);
         snapshot.rows.forEach(function (row) {
           current[row.key] = row.unread;
           titles[row.key] = row.title;
         });
-        if (now - listSeenAt < UNREAD_SETTLE_MS) {
-          previous = current;
-          return result;
+        var total = snapshot.total || 0;
+        // The title still shows as many unread as before: a missing row was only
+        // filtered or scrolled away, not read.
+        var stillUnread = total > 0 && total >= lastTotal;
+        lastTotal = total;
+        if (!baselined) {
+          // After a first login the history arrives in waves. Wait until the
+          // list stops changing, so old messages never raise toasts.
+          var rowsNow = JSON.stringify(current);
+          if (rowsNow !== settleRows && now - listSeenAt < SETTLE_LIMIT_MS) settleFrom = now;
+          settleRows = rowsNow;
+          if (now - settleFrom < UNREAD_SETTLE_MS) {
+            previous = current;
+            return result;
+          }
         }
         if (!baselined) {
           baselined = true;
@@ -2110,10 +1906,20 @@
         var rises = snapshot.rows.filter(function (row) {
           return !row.muted && row.unread > (previous[row.key] || 0);
         });
+        // Scrolling or switching the list filter brings old unread chats into
+        // view. Only a single new one at the top can be a new message.
+        var unseen = rises.filter(function (row) {
+          return !previous[row.key];
+        });
+        if (snapshot.scrolled || unseen.length > 1) {
+          rises = rises.filter(function (row) {
+            return previous[row.key] > 0;
+          });
+        }
         Object.keys(previous).forEach(function (key) {
           if (previous[key] > 0 && !(current[key] > 0)) {
             // A scrolled list virtualizes rows away: absence proves nothing.
-            if (snapshot.scrolled && !(key in current)) {
+            if ((snapshot.scrolled || stillUnread) && !(key in current)) {
               current[key] = previous[key];
             } else {
               result.clear.push(key);
@@ -2168,17 +1974,29 @@
   }
 
   var lastUnread = -1;
+  var lastTitleCount = 0;
+  var listSeen = false;
   function report() {
+    var rendered = chatListRendered();
+    var scrolled = chatListScrolled();
+    if (rendered && !listSeen) {
+      // The replay of old alerts follows the chat list, however late it comes.
+      listSeen = true;
+      notificationsArmedAt = Math.max(notificationsArmedAt, Date.now() + UNREAD_SETTLE_MS);
+    }
     var titleCount = parseUnreadNumber(document.title);
     var badgeCount = collectUnreadCount();
     var count = Math.max(titleCount, badgeCount);
+    // Badges scrolled out of view are not in the page; keep the known count.
+    if (scrolled && titleCount === lastTitleCount) count = Math.max(count, lastUnread);
+    lastTitleCount = titleCount;
     if (count !== lastUnread) {
       lastUnread = count;
       invoke("set_unread_count", { count: count });
     }
     var rows = count > 0 || unreadTracker.trackedKeys().length ? collectUnreadRows() : [];
     var result = unreadTracker.update(
-      { listRendered: chatListRendered(), scrolled: chatListScrolled(), rows: rows },
+      { listRendered: rendered, scrolled: scrolled, total: titleCount, rows: rows },
       Date.now()
     );
     result.clear.forEach(clearChatToasts);
@@ -2239,43 +2057,27 @@
     ) {
       return;
     }
+    var isLogout = function (value) {
+      return /^log ?out$/i.test(String(value || "").replace(/\s+/g, " ").trim());
+    };
     var controls = document.querySelectorAll('button, [role="button"]');
     var logout = null;
-    for (var index = 0; index < controls.length; index++) {
+    for (var index = 0; index < controls.length && !logout; index++) {
       var control = controls[index];
-      var label = String(
-        (control.getAttribute &&
-          (control.getAttribute("aria-label") || control.getAttribute("title"))) ||
-          control.textContent ||
-          ""
-      )
-        .replace(/\s+/g, " ")
-        .trim()
-        .toLowerCase();
-      if (label === "log out" || label === "logout") {
+      // Cheap check first; most buttons end here. The visible label can sit
+      // several levels deep, next to an icon that brings its own text.
+      var named =
+        isLogout(control.getAttribute("aria-label")) || isLogout(control.getAttribute("title"));
+      if (!named && !/log ?out\s*$/i.test(control.textContent || "")) continue;
+      if (control.closest("#main, #pane-side, [aria-modal='true']")) continue;
+      if (
+        named ||
+        isLogout(control.textContent) ||
+        Array.from(control.querySelectorAll("span, div")).some(function (label) {
+          return isLogout(label.textContent);
+        })
+      ) {
         logout = control;
-        break;
-      }
-    }
-    if (!logout) {
-      // WhatsApp's current You panel renders the visible "Log out" label
-      // several levels inside a clickable role=button container whose own
-      // aria-label describes its icon. Resolve from the exact visible label
-      // back to that control without matching ordinary chat text.
-      var labels = document.querySelectorAll("span, div");
-      for (var labelIndex = 0; labelIndex < labels.length; labelIndex++) {
-        var labelText = String(labels[labelIndex].textContent || "")
-          .replace(/\s+/g, " ")
-          .trim()
-          .toLowerCase();
-        if (labelText !== "log out" && labelText !== "logout") continue;
-        var clickable =
-          labels[labelIndex].closest &&
-          labels[labelIndex].closest('button, [role="button"]');
-        if (clickable) {
-          logout = clickable;
-          break;
-        }
       }
     }
     if (!logout || !logout.parentElement) return;
@@ -2316,24 +2118,14 @@
 
   // The probe runs on every DOM change, in every account window (hidden ones
   // included) and next to a live call, so it is kept cheap: the unread count is
-  // checked on every probe, the profile-name work only until the name is known
-  // and then once a minute, and the credit lookup only every few seconds while
+  // checked on every probe, the stored profile name every few seconds until it
+  // is known and then once a minute, and the credit lookup only every few seconds while
   // the card is missing. Hidden windows probe far less often.
   var PROBE_VISIBLE_MS = 220;
   var PROBE_HIDDEN_MS = 1000;
-  var HEAVY_PROBE_MS = 60 * 1000;
   var CREDIT_PROBE_MS = 5000;
   var probeTimer = 0;
-  var lastHeavyAt = 0;
   var lastCreditAt = 0;
-  function runHeavyProbe() {
-    var now = Date.now();
-    if (lastProfileName && now - lastHeavyAt < HEAVY_PROBE_MS) return;
-    lastHeavyAt = now;
-    reportProfileName(visibleProfileName());
-    resolveProfileNameFromStorage();
-    requestProfileDiscovery();
-  }
   function runCreditProbe(minGapMs) {
     if (document.hidden) return;
     var now = Date.now();
@@ -2347,7 +2139,7 @@
       function () {
         probeTimer = 0;
         report();
-        runHeavyProbe();
+        resolveProfileNameFromStorage();
         runCreditProbe(CREDIT_PROBE_MS);
       },
       document.hidden ? PROBE_HIDDEN_MS : PROBE_VISIBLE_MS
@@ -2394,10 +2186,7 @@
         true
       );
       report();
-      reportProfileName(visibleProfileName());
       resolveProfileNameFromStorage();
-      lastHeavyAt = Date.now();
-      setTimeout(requestProfileDiscovery, 1200);
       installAuthorCredit();
       lastCreditAt = Date.now();
     } catch (e) {}
@@ -2495,73 +2284,22 @@
         header.textContent
       );
     };
-    drop.findChatRow = function (title) {
-      var list = drop.qs([
-        "#pane-side",
-        '[data-testid="chat-list"]',
-        '[aria-label="Chat list"]',
-      ]);
-      if (!list || !list.querySelectorAll) return null;
-      var selected = list.querySelector &&
-        list.querySelector("[aria-selected='true'], [data-selected='true']");
-      if (selected) {
-        return selected.closest &&
-          selected.closest("[data-testid='cell-frame-container'], [role='row'], [data-id]") ||
-          selected;
-      }
-      if (!title) return null;
-      var rows = list.querySelectorAll(
-        "[data-testid='cell-frame-container'], [role='row'], [data-id]"
-      );
-      // Same smallest-match rule as findNotificationChatRow: the list body's
-      // giant wrapper also matches by title text and its off-screen center
-      // would make every click land nowhere.
-      var best = null;
-      var bestArea = Infinity;
-      for (var index = 0; index < rows.length; index++) {
-        if (!routeValueMatches(rows[index], "", title)) continue;
-        var rect = null;
-        try {
-          rect = rows[index].getBoundingClientRect();
-        } catch (e) {}
-        var area =
-          rect && rect.width > 0 && rect.height > 0
-            ? rect.width * rect.height
-            : Infinity;
-        if (area < bestArea) {
-          bestArea = area;
-          best = rows[index];
-        }
-      }
-      return best;
-    };
     drop.captureChat = function () {
       var title = drop.currentChatTitle();
       return {
         title: title,
-        row: drop.findChatRow(title),
         hadConversation: !!drop.conversationPanel(),
       };
     };
-    drop.ensureChat = function (snapshot) {
-      if (!snapshot || !snapshot.hadConversation) return Promise.resolve(false);
-      var panel = drop.conversationPanel();
-      var currentTitle = drop.currentChatTitle();
-      if (
-        panel &&
-        (!snapshot.title || !currentTitle || currentTitle === snapshot.title)
-      ) {
-        return Promise.resolve(true);
-      }
-      var row = snapshot.row;
-      if (!row || row.isConnected === false || typeof row.click !== "function") {
-        row = drop.findChatRow(snapshot.title);
-      }
-      if (!row || typeof row.click !== "function") return Promise.resolve(false);
-      row.click();
-      return drop.poll(drop.conversationPanel, 1200).then(function (restored) {
-        return !!restored;
-      });
+    // Files only ever go to the chat they were dropped on. If another chat was
+    // opened meanwhile, nothing is attached.
+    drop.sameChat = function (snapshot) {
+      return !!(
+        snapshot &&
+        snapshot.hadConversation &&
+        drop.conversationPanel() &&
+        drop.currentChatTitle() === snapshot.title
+      );
     };
     // The media input is the only file input whose accept lists a video type; the sticker
     // input is image-only, so it can never match this. isConnected guards against a
@@ -2862,7 +2600,6 @@
           event.preventDefault();
           event.stopPropagation();
           if (event.stopImmediatePropagation) event.stopImmediatePropagation();
-          drop.ensureChat(latest.chat);
           drop.log("drop #" + latest.id + " cancelled before attachment");
         },
         true
@@ -2892,8 +2629,8 @@
         kind = "document";
         batch = docs;
       }
-      return drop.ensureChat(state.chat).then(function (chatReady) {
-        if (!chatReady || state.cancelled) return false;
+      return Promise.resolve().then(function () {
+        if (!drop.sameChat(state.chat) || state.cancelled) return false;
         drop.log("drop: sending " + batch.length + " file(s) directly to the conversation");
         var sentDirectly = drop.directDrop(batch);
         return drop.waitFor(drop.composerOpen, sentDirectly ? 700 : 0).then(function (openedDirectly) {
@@ -2904,16 +2641,13 @@
         });
       }).then(function (ok) {
         drop.log(kind + " inject " + (ok ? "dispatched" : "FAILED"));
-        if (state.cancelled) return drop.ensureChat(state.chat);
+        if (state.cancelled) return;
         return drop.waitFor(drop.composerOpen, 1800).then(function (open) {
           drop.log("composer " + (open ? "opened" : "NOT detected") + " (" + kind + ")");
-          if (!open) return drop.ensureChat(state.chat);
+          if (!open) return;
           // Hold the queue until this composer closes (sent/cancelled), so the
           // next drop doesn't fight it for the attach flow. Bounded wait.
-          return drop.waitFor(function () { return !drop.composerOpen(); }, 120000)
-            .then(function () {
-              return drop.ensureChat(state.chat);
-            });
+          return drop.waitFor(function () { return !drop.composerOpen(); }, 120000);
         });
       });
     };
@@ -2960,7 +2694,6 @@
           delete drop.pending[st.id];
           if (st.cancelled) {
             st.transferActive = false;
-            drop.ensureChat(st.chat);
             return "CANCELLED";
           }
           var files = [];

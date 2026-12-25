@@ -136,8 +136,18 @@
     for (var i = 0; i < existing.length; i++) existing[i].remove();
   }
 
+  var placed = null;
   function ensure() {
     var menuButton = document.querySelector(MENU_SELECTOR);
+    if (
+      menuButton &&
+      placed &&
+      placed.isConnected &&
+      placed.nextElementSibling &&
+      placed.nextElementSibling.contains(menuButton)
+    ) {
+      return true;
+    }
     var target = menuButton && findActionRow(menuButton);
     if (!target) {
       removeOurs();
@@ -148,33 +158,29 @@
       // Already in place. A stray duplicate elsewhere is cleaned below.
       var all = document.querySelectorAll("[" + MARK + "]");
       for (var i = 0; i < all.length; i++) if (all[i] !== existing) all[i].remove();
+      placed = existing;
       return true;
     }
     removeOurs();
     installStyle();
-    target.row.insertBefore(buildButton(), target.wrapper);
+    placed = buildButton();
+    target.row.insertBefore(placed, target.wrapper);
     return true;
   }
 
-  // WhatsApp re-renders its header often. Run at once, then coalesce mutation
-  // bursts into one trailing check so the observer stays cheap.
-  var pending = false;
-  function schedule() {
-    if (pending) return;
-    pending = true;
-    window.setTimeout(function () {
-      pending = false;
-      try { ensure(); } catch (e) {}
-    }, 250);
+  // Mutation callbacks run before the next paint, so the button appears together
+  // with the header and never pushes its neighbours aside a moment later.
+  function repair() {
+    try { ensure(); } catch (e) {}
   }
 
   window.__whatsnowSettingsShortcut = Object.freeze({
     ensure: ensure,
   });
 
-  try { ensure(); } catch (e) {}
+  repair();
   if (typeof MutationObserver === "function") {
     // `document` exists at every script phase (the html element may not yet).
-    new MutationObserver(schedule).observe(document, { childList: true, subtree: true });
+    new MutationObserver(repair).observe(document, { childList: true, subtree: true });
   }
 })();

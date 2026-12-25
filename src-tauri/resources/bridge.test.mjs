@@ -998,6 +998,33 @@ async function testOfficialAppPromoProbeIsNarrow() {
   );
 }
 
+async function testPromoSweepNeverHidesAChat() {
+  console.log("a chat that talks about WhatsApp is never hidden as a promotion");
+  const h = makeHarness();
+  const makeCandidate = (inChat) => {
+    const candidate = {
+      textContent: "Get WhatsApp for Windows",
+      attributes: {},
+      parentElement: null,
+      style: { setProperty() {} },
+      getAttribute: () => null,
+      hasAttribute: (name) => name in candidate.attributes,
+      setAttribute: (name, value) => (candidate.attributes[name] = value),
+      querySelector: () => null,
+      closest: () => (inChat ? {} : null),
+    };
+    return candidate;
+  };
+  const chat = makeCandidate(true);
+  const banner = makeCandidate(false);
+  const scope = { querySelectorAll: () => [chat, banner] };
+  const original = h.document.querySelectorAll.bind(h.document);
+  h.document.querySelectorAll = (sel) => (sel.includes("#side, aside") ? [scope] : original(sel));
+  assert(h.window.__whatsnowPromoProbe.hide() === 1, "exactly one element is hidden");
+  assert(!("data-whatsnow-hidden-promo" in chat.attributes), "the chat row stays");
+  assert("data-whatsnow-hidden-promo" in banner.attributes, "the banner goes");
+}
+
 async function testThemeEmojiSurfacesKeepWhatsAppScheme() {
   console.log("emoji surfaces keep WhatsApp's own color scheme in every theme");
   const { styles } = makeHarness();
@@ -1261,6 +1288,27 @@ async function testUnreadTrackerBaselineRowChoiceAndClearing() {
   r = t.update(snap([], { scrolled: true }), 11000);
   assert(r.clear.length === 0, "scrolled list never clears by absence");
   assert(t.trackedKeys().includes("A"), "scrolled-away chat stays tracked");
+
+  // Old unread chats that only come into view are not new messages.
+  r = t.update(snap([row("A", 7, 100), row("C", 3, 200)], { scrolled: true }), 12000);
+  assert(!r.notify, "a chat scrolled into view raises no toast");
+  r = t.update(snap([row("A", 7, 100), row("C", 3, 200), row("D", 1, 300), row("E", 2, 400)]), 13000);
+  assert(!r.notify, "several chats appearing at once (list filter) raise no toast");
+  r = t.update(snap([row("F", 1, 50), row("A", 7, 100)], { total: 5 }), 14000);
+  assert(r.notify && r.notify.key === "F", "one new chat at the top still notifies");
+  r = t.update(snap([row("F", 1, 50)], { total: 5 }), 15000);
+  assert(!r.clear.length, "a filtered-out chat is not treated as read");
+  r = t.update(snap([row("F", 1, 50)], { total: 4 }), 16000);
+  assert(r.clear.includes("A"), "it is cleared once the title count drops");
+
+  // First login: history keeps arriving, so the settle time starts over.
+  t = new Tracker(probe);
+  t.update(snap([row("A", 1, 100)]), 0);
+  r = t.update(snap([row("A", 9, 100)]), 2900);
+  r = t.update(snap([row("A", 20, 100)]), 5800);
+  assert(!r.notify && !r.baselined, "history still loading: no baseline, no toast");
+  r = t.update(snap([row("A", 20, 100)]), 5800 + probe.settleMs);
+  assert(r.baselined && !r.notify, "baseline once the list stands still");
 }
 
 // Tiny adapter so the test reads naturally.
@@ -1357,6 +1405,7 @@ const tests = [
   testWhatsAppFamilyLinksNeverReachTheBrowser,
   testExternalLinksStillReachTheBrowserCommand,
   testOfficialAppPromoProbeIsNarrow,
+  testPromoSweepNeverHidesAChat,
   testThemeEmojiSurfacesKeepWhatsAppScheme,
   testDoodlePreferenceBootOnlyWrites,
   testNotificationWarmupSuppressesRestoredHistory,
