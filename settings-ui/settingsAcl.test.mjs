@@ -75,7 +75,8 @@ const windowSource = await readFile(
 );
 const remotePermissions = await capabilityPermissions("main-remote.json");
 assert.ok(
-  windowSource.includes("activate_notification_window"),
+  (await readFile(new URL("../core/src/notify.rs", import.meta.url), "utf8"))
+    .includes("activate_notification_window"),
   "toast routing must request the scoped activation command",
 );
 assert.ok(

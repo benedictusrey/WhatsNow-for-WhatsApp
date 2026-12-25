@@ -1388,9 +1388,9 @@
   } catch (e) {}
 
   // 1) Client Hints shim — navigator.userAgentData is undefined in WebKit
-  //    (WebKitGTK on Linux, WKWebView on macOS), which WhatsApp's capability
-  //    check can trip over. On Windows WebView2 is Chromium: userAgentData is
-  //    real and this shim is skipped. The platform token is derived from the
+  //    (WKWebView on macOS), which WhatsApp's capability check can trip over.
+  //    Windows and Linux run Chromium: userAgentData is real and this shim is
+  //    skipped. The platform token is derived from the
   //    UA string Rust set (per-OS CHROME_UA), so hints and UA agree instead of
   //    hardcoding "Linux" everywhere.
   try {
@@ -1448,9 +1448,7 @@
   //     minimal, idempotent stand-in matching what a real Chrome minimally exposes;
   //     never clobber a genuine `window.chrome` (WebView2 on Windows has a real one).
   //     NOTE: this makes the *presentation* consistent; it cannot conjure missing
-  //     engine APIs. Linux distro WebKitGTK ships no WebRTC backend, so calling
-  //     stays unsupported there regardless (verified: RTCPeerConnection undefined
-  //     with enable-webrtc on, webkit2gtk 2.52.3).
+  //     engine APIs.
   try {
     if (!window.chrome) {
       Object.defineProperty(window, "chrome", {

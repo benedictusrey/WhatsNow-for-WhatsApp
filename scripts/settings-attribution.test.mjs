@@ -6,7 +6,7 @@ import { chromium } from "playwright";
 const root = new URL("../", import.meta.url);
 const version = (await readFile(new URL("VERSION", root), "utf8")).trim();
 const html = await readFile(new URL("settings-ui/index.html", root), "utf8");
-const host = await readFile(new URL("src-tauri/src/window.rs", root), "utf8");
+const host = await readFile(new URL("core/src/theme.rs", root), "utf8");
 const main = await readFile(new URL("settings-ui/main.js", root), "utf8");
 const bootstrap = host.slice(host.indexOf("fn settings_version_bootstrap("))
   .match(/r#"([\s\S]*?)"#/)[1]

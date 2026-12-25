@@ -1,0 +1,47 @@
+{
+  "name": "whatsnow",
+  "productName": "WhatsNow",
+  "version": "2.8.0",
+  "description": "WhatsApp desktop client for Linux: a Rust backend with an Electron window host.",
+  "private": true,
+  "main": "main.js",
+  "desktopName": "whatsnow.desktop",
+  "author": "Benedictus Reynaldo Hartanto (@benedictusrey) <benedictusrey@users.noreply.github.com>",
+  "homepage": "https://github.com/benedictusrey/WhatsNow-for-WhatsApp",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test.cjs"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "app.whatsnow.desktop",
+    "executableName": "whatsnow",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "backend.js", "lib.js", "preload.js"],
+    "electronLanguages": ["en-US"],
+    "extraResources": [
+      { "from": "bin/whatsnow-backend", "to": "whatsnow-backend" },
+      { "from": "../settings-ui", "to": "settings-ui", "filter": ["*.html", "*.css", "*.js", "*.svg"] },
+      {
+        "from": "../src-tauri/resources", "to": "scripts",
+        "filter": ["bridge.js", "chat-theme.js", "settings-shortcut.js", "call-media.js", "call-lifecycle.js"]
+      },
+      { "from": "../src-tauri/resources/app.whatsnow.desktop.policy", "to": "app.whatsnow.desktop.policy" },
+      { "from": "../src-tauri/icons", "to": "icons", "filter": ["128x128.png", "tray.png"] },
+      { "from": "../LICENSE", "to": "LICENSE" },
+      { "from": "../THIRD_PARTY_NOTICES", "to": "THIRD_PARTY_NOTICES" }
+    ],
+    "linux": {
+      "target": "AppImage",
+      "icon": "../src-tauri/icons/icon.png",
+      "category": "Network;InstantMessaging;",
+      "synopsis": "WhatsApp desktop client",
+      "syncDesktopName": true
+    },
+    "appImage": { "artifactName": "WhatsNow_${version}_linux_x86_64.AppImage" },
+    "publish": null
+  }
+}

@@ -4385,9 +4385,9 @@ dependencies = [
  "CoreFoundation-sys",
  "IOKit-sys",
  "cstr",
- "dbus",
  "mach 0.3.2",
  "windows-sys 0.48.0",
+ "x11",
 ]
 
 [[package]]
@@ -4713,14 +4713,11 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-plugin-window-state",
  "user-idle",
- "webkit2gtk",
  "webview2-com",
  "whatsnow-core",
  "windows",
  "windows-core 0.61.2",
  "windows-future",
- "zbus",
- "zbus_polkit",
 ]
 
 [[package]]
@@ -4731,6 +4728,8 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "zbus",
+ "zbus_polkit",
 ]
 
 [[package]]

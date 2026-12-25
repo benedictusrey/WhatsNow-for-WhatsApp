@@ -43,3 +43,6 @@ Thumbs.db
 
 # Local-only Claude Code instructions (kept on this drive, never published)
 CLAUDE.md
+
+# Linux app: built by scripts/build-linux.sh
+/electron-linux/bin/

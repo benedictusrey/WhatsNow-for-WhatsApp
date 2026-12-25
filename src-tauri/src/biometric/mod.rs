@@ -4,28 +4,20 @@
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
-    /// Usable now (Hello configured / Touch ID enrolled / polkit reachable).
+    /// Usable now (Hello configured / Touch ID enrolled).
     Available,
-    /// The mechanism exists but isn't set up (no enrolled print, no agent, etc.).
+    /// The mechanism exists but isn't set up (no enrolled print, etc.).
     NotConfigured,
-    /// Not supported on this OS / version. Only constructed by the Windows/macOS
-    /// backends; appears unused on Linux where polkit yields Available/NotConfigured.
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    /// Not supported on this OS / version.
     Unsupported,
 }
 
-#[cfg(target_os = "linux")]
-#[path = "linux.rs"]
-mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod platform;
-
-#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-compile_error!("biometric auth is not implemented for this platform");
 
 pub fn availability() -> Availability {
     platform::availability()
@@ -44,9 +36,5 @@ pub fn label() -> &'static str {
     #[cfg(target_os = "macos")]
     {
         "Touch ID"
-    }
-    #[cfg(target_os = "linux")]
-    {
-        "system authentication"
     }
 }

@@ -76,7 +76,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .on_tray_icon_event(|tray, event| {
-            // Note: Linux does not deliver left-click tray events; use the menu there.
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,

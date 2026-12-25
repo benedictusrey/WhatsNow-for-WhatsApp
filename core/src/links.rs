@@ -6,6 +6,19 @@ pub fn external_web_url(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") && !whatsapp_family_host(url)
 }
 
+/// Exact host names; see `whatsapp_family_host`.
+pub const WHATSAPP_HOSTS: [&str; 9] = [
+    "web.whatsapp.com",
+    "wa.me",
+    "chat.whatsapp.com",
+    "call.whatsapp.com",
+    "www.whatsapp.com",
+    "whatsapp.com",
+    "api.whatsapp.com",
+    "event.whatsapp.com",
+    "v.whatsapp.com",
+];
+
 /// The WhatsApp host family that always stays inside WhatsNow. EXACT host
 /// equality only (no subdomain suffixes): `web.whatsapp.com.evil.com` or
 /// `faq.whatsapp.com` (not on the user's list) keep the external-browser
@@ -13,17 +26,6 @@ pub fn external_web_url(url: &Url) -> bool {
 /// chat/in-page flow is unchanged; the rest are the hosts the user listed
 /// as "verified links should open in WhatsNow, not the browser".
 pub fn whatsapp_family_host(url: &Url) -> bool {
-    const WHATSAPP_HOSTS: [&str; 9] = [
-        "web.whatsapp.com",
-        "wa.me",
-        "chat.whatsapp.com",
-        "call.whatsapp.com",
-        "www.whatsapp.com",
-        "whatsapp.com",
-        "api.whatsapp.com",
-        "event.whatsapp.com",
-        "v.whatsapp.com",
-    ];
     url.host_str().is_some_and(|host| {
         WHATSAPP_HOSTS
             .iter()
@@ -56,7 +58,7 @@ pub fn is_whatsapp_call_url(url: &Url) -> bool {
 
 /// The script that drives a deep link through the bridge's open-by-phone
 /// flow (row match → trusted click; unlisted number → native New chat search).
-pub fn deep_link_open_by_phone_script(phone: &str, text: Option<&str>) -> String {
+fn deep_link_open_by_phone_script(phone: &str, text: Option<&str>) -> String {
     let phone_json = serde_json::to_string(phone).unwrap_or_else(|_| "\"\"".into());
     let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "null".into());
     format!(
@@ -64,6 +66,33 @@ pub fn deep_link_open_by_phone_script(phone: &str, text: Option<&str>) -> String
          window.__whatsnowOpenChatByPhone({phone_json}, {text_json}) : 'no-bridge')\
          .catch(function(){{return 'no-bridge';}});"
     )
+}
+
+/// The page script that opens the chat a WhatsApp link points to, or `None` when
+/// the link names no phone number. WhatsApp Web keeps chats out of its URLs, so
+/// navigating the page cannot do this.
+pub fn open_chat_script(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok().filter(whatsapp_family_host)?;
+    let find = |names: &[&str]| {
+        url.query_pairs()
+            .find(|(key, _)| names.iter().any(|name| key.eq_ignore_ascii_case(name)))
+            .map(|(_, value)| value.into_owned())
+    };
+    let phone = find(&["phone"]).filter(|phone| !phone.is_empty())?;
+    let text = find(&["text", "body"]);
+    Some(deep_link_open_by_phone_script(&phone, text.as_deref()))
+}
+
+/// A web link that may be handed to the browser.
+pub fn openable_url(value: &str) -> Result<Url, String> {
+    let url = Url::parse(value).map_err(|_| "invalid link".to_string())?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err("only http and https links can be opened".into());
+    }
+    if value.len() > 8_192 {
+        return Err("link is too long".into());
+    }
+    Ok(url)
 }
 
 /// The URI scheme WhatsNow claims on Windows.
@@ -388,5 +417,20 @@ mod tests {
     #[test]
     fn scheme_constant_is_the_documented_one() {
         assert_eq!(SCHEME, "whatsapp");
+    }
+
+    #[test]
+    fn a_link_without_a_phone_number_opens_no_chat() {
+        let script = open_chat_script("https://web.whatsapp.com/send?PHONE=1555&body=Hi%20you");
+        let script = script.unwrap();
+        assert!(script.contains("\"1555\"") && script.contains("\"Hi you\""));
+        for link in [
+            "https://web.whatsapp.com/send",
+            "https://web.whatsapp.com/send?phone=",
+            "https://example.com/send?phone=1555",
+            "nonsense",
+        ] {
+            assert!(open_chat_script(link).is_none(), "{link}");
+        }
     }
 }

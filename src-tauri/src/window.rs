@@ -6,7 +6,7 @@ use tauri::{
     webview::PageLoadEvent, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use whatsnow_core::links::{
-    deep_link_open_by_phone_script, external_web_url, is_whatsapp_call_url, whatsapp_family_host,
+    external_web_url, is_whatsapp_call_url, open_chat_script, whatsapp_family_host,
     whatsapp_popup_allowed,
 };
 use whatsnow_core::theme::{self, settings_theme_bootstrap, settings_version_bootstrap, Rgb};
@@ -158,22 +158,13 @@ fn exits_on_close(close_to_tray: bool, windows_left: usize) -> bool {
 /// one window per link.
 pub const CONTENT_POPUP_LABEL: &str = accounts::CONTENT_POPUP_LABEL;
 
-/// Recent desktop Chrome UA. WhatsApp Web rejects the default WebKitGTK/Safari UA.
+/// Recent desktop Chrome UA. WhatsApp Web rejects the default Safari UA.
 /// Bump the major version occasionally, and keep it in sync with the client-hints
 /// shim in `resources/bridge.js` (brands/fullVersionList/uaFullVersion).
 ///
 /// Per-OS variants: on Windows WebView2 exposes REAL Chromium client hints with
-/// platform "Windows", and on macOS the engine is WKWebView — advertising an
-/// "X11; Linux" UA there produces a self-contradictory browser fingerprint, so
-/// each OS claims the Chrome build that actually matches its platform token.
-///
-/// NOTE (Linux): setting this alone is NOT enough — WebKitGTK's site-specific
-/// quirks override the embedder UA for web.whatsapp.com with a fake macOS Safari
-/// string. `enable_webview_media` turns quirks off so this UA actually reaches
-/// the site.
-#[cfg(target_os = "linux")]
-pub const CHROME_UA: &str =
-    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+/// platform "Windows", so each OS claims the Chrome build that matches its own
+/// platform token.
 #[cfg(target_os = "windows")]
 pub const CHROME_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
@@ -188,17 +179,11 @@ pub(crate) const APP_ICON: &[u8] = include_bytes!("../icons/128x128.png");
 
 /// Open a validated web URL through the operating system.
 ///
-/// This delegates browser selection to Windows/macOS/Linux. When no default
+/// This delegates browser selection to Windows/macOS. When no default
 /// browser is configured, the operating system can present its normal app picker.
 /// Arguments are passed directly to the launcher, never through a command shell.
 pub fn open_external_url(app: &AppHandle, value: &str) -> Result<(), String> {
-    let url = tauri::Url::parse(value).map_err(|_| "invalid link".to_string())?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return Err("only http and https links can be opened".into());
-    }
-    if value.len() > 8_192 {
-        return Err("link is too long".into());
-    }
+    let url = whatsnow_core::links::openable_url(value)?;
 
     #[cfg(target_os = "windows")]
     let result = std::process::Command::new("rundll32.exe")
@@ -208,17 +193,6 @@ pub fn open_external_url(app: &AppHandle, value: &str) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     let result = std::process::Command::new("open").arg(url.as_str()).spawn();
-
-    #[cfg(target_os = "linux")]
-    let result = std::process::Command::new("xdg-open")
-        .arg(url.as_str())
-        .spawn()
-        .or_else(|_| {
-            std::process::Command::new("gio")
-                .arg("open")
-                .arg(url.as_str())
-                .spawn()
-        });
 
     result
         .map(|_| {
@@ -416,9 +390,8 @@ pub fn open_account_window(
     #[cfg(target_os = "windows")]
     let builder = builder.disable_drag_drop_handler();
 
-    // Linux keeps Tauri's handler enabled because WebKitGTK does not reliably
-    // deliver OS file drops to the page. `register_drop_handler` streams those
-    // paths through bridge.js instead. On Windows that listener is harmless because
+    // On macOS Tauri's handler stays enabled; `register_drop_handler` streams the
+    // dropped paths through bridge.js instead. On Windows that listener is harmless because
     // the disabled Tauri handler leaves the drop with WebView2.
     let builder = builder
         // Keep WhatsApp in its own webview. Normal web links are handed to the
@@ -533,10 +506,6 @@ pub fn open_account_window(
                     builder = builder
                         .with_webview_configuration(features.opener().target_configuration.clone());
                 }
-                #[cfg(target_os = "linux")]
-                {
-                    builder = builder.with_related_view(features.opener().webview.clone());
-                }
                 match builder.build() {
                     Ok(window) => {
                         // A call must stay in front while the user chats.
@@ -610,11 +579,10 @@ pub fn open_account_window(
             }
         })
         // Downloads: with NO handler registered, wry never wires up the platform's
-        // download machinery at all — on Linux nobody answers WebKit's
-        // `decide-destination` and the engine cancels every download, so WhatsApp's
-        // "Download" button (videos, images, documents) silently did nothing.
+        // download machinery at all, and WhatsApp's "Download" button silently does
+        // nothing.
         // Accept every download into the user's Downloads folder (wry pre-fills a
-        // de-duplicated absolute path on Linux/Windows; the fallback covers a
+        // de-duplicated absolute path on Windows; the fallback covers a
         // platform handing us an empty/relative destination) and toast on finish.
         .on_download(|webview, event| {
             match event {
@@ -737,10 +705,8 @@ const DROP_CHUNK_BYTES: usize = 85 * 48 * 1024; // 4_177_920, multiple of 3
 
 /// Capture OS file drops and inject them into WhatsApp Web.
 ///
-/// On Linux the webview never delivers the drop into the page DOM, so Tauri's
-/// drag-drop handler (kept enabled in the builder) is our only source of the dropped
-/// paths — and because that handler consumes the drop on every platform, Windows and
-/// macOS drops arrive here too. Files are read off the UI thread and streamed to the
+/// On macOS Tauri's drag-drop handler consumes the drop before the page sees it, so
+/// it is our only source of the dropped paths. Files are read off the UI thread and streamed to the
 /// page-side `__whatsnowDropFeed` (bridge.js) as begin/chunk/end messages keyed by a
 /// process-unique drop id, then committed; bridge.js rebuilds the `File`s and hands
 /// them to WhatsApp's own attach flow. The commit runs through `eval_with_callback`,
@@ -1308,10 +1274,9 @@ pub fn has_focused_account_window(app: &AppHandle) -> bool {
 ///
 /// The `default` account uses the default webview store (no override) so the
 /// pre-multi-account login is preserved. Additional accounts get an isolated store:
-/// `data_directory` on Linux/Windows, `data_store_identifier` (the persisted v4 UUID)
+/// `data_directory` on Windows, `data_store_identifier` (the persisted v4 UUID)
 /// on macOS. `data_directory`/`data_store_identifier` compile on every platform in
-/// tauri; only *which* one is called is cfg-gated, with a `compile_error!()` catch-all
-/// so a future platform can't silently skip isolation.
+/// tauri; only *which* one is called is cfg-gated.
 fn apply_isolation<'a>(
     builder: WebviewWindowBuilder<'a, tauri::Wry, tauri::AppHandle<tauri::Wry>>,
     account: &Account,
@@ -1322,7 +1287,7 @@ fn apply_isolation<'a>(
         return builder;
     }
 
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(windows)]
     {
         if let Ok(dir) = accounts::profile_dir(app, &account.id) {
             let _ = std::fs::create_dir_all(&dir);
@@ -1338,15 +1303,10 @@ fn apply_isolation<'a>(
         let uuid = account.store_uuid.unwrap_or_else(accounts::gen_store_uuid);
         builder.data_store_identifier(uuid)
     }
-    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
-    {
-        let _ = (builder, account, app);
-        compile_error!("per-account session isolation is not implemented for this platform");
-    }
 }
 
 /// Whether the platform can isolate additional accounts. macOS needs >= 14 for
-/// `data_store_identifier`. Linux/Windows always can. Returns an `Err` message
+/// `data_store_identifier`. Windows always can. Returns an `Err` message
 /// suitable for surfacing in the Accounts UI.
 pub fn ensure_isolation_supported() -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -1688,53 +1648,7 @@ pub fn ensure_content_popup(app: &AppHandle) {
 /// default, which blocks voice messages (the "Allow microphone" prompt). We
 /// enable the media settings and auto-approve the webview's permission requests
 /// for the WhatsApp window.
-///
-/// Reality check (verified against webkit2gtk 2.52.3 on this distro): the
-/// library is built WITHOUT a WebRTC backend — `RTCPeerConnection` stays
-/// undefined even with `enable-webrtc` on (the setting is kept as a harmless
-/// forward-compat no-op). Voice/video CALLS therefore cannot work in the Linux
-/// system webview no matter what we spoof; WhatsApp's "your browser doesn't
-/// support calling" is, on Linux, literally true. Calls can work on Windows
-/// (WebView2 is Chromium and ships WebRTC).
 fn enable_webview_media(win: &WebviewWindow) {
-    #[cfg(target_os = "linux")]
-    {
-        use webkit2gtk::glib::prelude::ObjectExt;
-        use webkit2gtk::{PermissionRequestExt, WebViewExt};
-        let _ = win.with_webview(|webview| {
-            let wv = webview.inner();
-            if let Some(settings) = WebViewExt::settings(&wv) {
-                settings.set_property("enable-media-stream", true);
-                settings.set_property("enable-mediasource", true);
-                settings.set_property("enable-webrtc", true);
-                settings.set_property("enable-encrypted-media", true);
-                // CRITICAL: WebKitGTK hardcodes per-site UA quirks, and
-                // web.whatsapp.com is on the list — with quirks enabled (the
-                // default) the engine REPLACES our Chrome UA with a fake macOS
-                // Safari string ("... Version/60.5 Safari/605.1.15"), which
-                // WhatsApp reads as an ancient Safari and answers by disabling
-                // video sending and calling ("please update your browser").
-                // Turning quirks off lets CHROME_UA through unmodified.
-                settings.set_property("enable-site-specific-quirks", false);
-                // Opt-in inspector for live diagnosis: run `WHATSNOW_DEVTOOLS=1
-                // whatsnow` and right-click > Inspect Element.
-                if std::env::var_os("WHATSNOW_DEVTOOLS").is_some() {
-                    settings.set_property("enable-developer-extras", true);
-                }
-            }
-            wv.connect_permission_request(|_wv, req| {
-                req.allow();
-                true
-            });
-            // The initial navigation was issued before this callback ran, i.e.
-            // with the quirked UA still active. Reload once so the session is
-            // consistently Chrome from the very first request WhatsApp sees.
-            wv.reload();
-            crate::dlog::log(
-                "webview: media settings applied, site-specific quirks OFF, reloaded with Chrome UA",
-            );
-        });
-    }
     #[cfg(target_os = "windows")]
     {
         let _ = win.with_webview(enable_media_windows);
@@ -1979,12 +1893,6 @@ fn drain_pending_navigations_into(app: &AppHandle, label: &str, urls: &[String])
     }
     if let Some(window) = app.get_webview_window(label) {
         for url in urls {
-            let Ok(parsed) = tauri::Url::parse(url) else {
-                continue;
-            };
-            if !whatsapp_family_host(&parsed) {
-                continue;
-            }
             // DEEP-LINK DELIVERY (2026-09-17 redesign — see DEVELOPMENT_LOG
             // §2.10). The previous soft-route script could never work twice
             // over: (1) its emitted IIFE was a SyntaxError (string literal
@@ -1994,22 +1902,10 @@ fn drain_pending_navigations_into(app: &AppHandle, label: &str, urls: &[String])
             // route, so no in-page navigation trick can open a contact.
             // v2.6.1 keeps the trusted-row fast path and resolves unlisted
             // numbers/draft text through the native New chat UI, without reload.
-            let phone = parsed
-                .query_pairs()
-                .find(|(k, _)| k.eq_ignore_ascii_case("phone"))
-                .map(|(_, v)| v.to_string())
-                .unwrap_or_default();
-            if phone.is_empty() {
+            let Some(script) = open_chat_script(url) else {
                 crate::dlog::log("navigation: deep link without phone param ignored");
                 continue;
-            }
-            let text = parsed
-                .query_pairs()
-                .find(|(key, _)| {
-                    key.eq_ignore_ascii_case("text") || key.eq_ignore_ascii_case("body")
-                })
-                .map(|(_, value)| value.into_owned());
-            let script = deep_link_open_by_phone_script(&phone, text.as_deref());
+            };
             match window.eval(&script) {
                 Ok(()) => crate::dlog::log(
                     "navigation: deep link handed to account window (open by phone)",
