@@ -22,11 +22,10 @@ assert.deepEqual(
   "public theme names stay stable",
 );
 assert.equal(theme.normalize("unknown"), "system");
-assert.equal(theme.effective("system", false), "dark");
-assert.equal(theme.effective("system", true), "dark");
-assert.equal(theme.effective("midnight", false), "midnight");
-assert.equal(theme.effective("blush", true), "blush");
-assert.equal(theme.effective("aurora", false), "aurora");
+assert.equal(theme.effective("system"), "dark");
+assert.equal(theme.effective("midnight"), "midnight");
+assert.equal(theme.effective("blush"), "blush");
+assert.equal(theme.effective("aurora"), "aurora");
 
 const meta = {
   value: "",
@@ -42,7 +41,7 @@ const fakeDocument = {
   },
 };
 
-assert.equal(theme.apply(fakeDocument, "forest", false), "forest");
+assert.equal(theme.apply(fakeDocument, "forest"), "forest");
 assert.deepEqual(fakeDocument.documentElement.dataset, {
   theme: "forest",
   themeChoice: "forest",

@@ -32,14 +32,15 @@
     return THEMES.includes(theme) ? theme : "system";
   }
 
-  function effective(theme, prefersDark) {
+  // "system" is the saved name of the official Dark theme.
+  function effective(theme) {
     const normalized = normalize(theme);
     return normalized === "system" ? "dark" : normalized;
   }
 
-  function apply(documentObject, theme, prefersDark) {
+  function apply(documentObject, theme) {
     const choice = normalize(theme);
-    const resolved = effective(choice, prefersDark);
+    const resolved = effective(choice);
     documentObject.documentElement.dataset.theme = resolved;
     documentObject.documentElement.dataset.themeChoice = choice;
     documentObject.getElementById("theme_color")?.setAttribute(

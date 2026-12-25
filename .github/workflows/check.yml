@@ -97,6 +97,7 @@ jobs:
           node src-tauri/resources/call-lifecycle.test.mjs
           node --check src-tauri/resources/chat-theme.js
           node src-tauri/resources/chat-theme.test.mjs
+          node src-tauri/resources/toast-route.test.mjs
 
       - name: settings-ui hotkey tests
         run: |
@@ -106,6 +107,8 @@ jobs:
           node --check settings-ui/lock.js
           node settings-ui/comboToAccelerator.test.mjs
           node settings-ui/settingsAcl.test.mjs
+          node settings-ui/autosave.test.mjs
+          node settings-ui/idleClose.test.mjs
 
       - name: Documentation integrity
         if: matrix.name == 'linux-x64'
@@ -123,6 +126,8 @@ jobs:
           node scripts/settings-contrast.test.mjs
           node scripts/settings-shortcut.test.mjs
           node scripts/settings-attribution.test.mjs
+          node scripts/settings-layout.test.mjs
+          node scripts/titlebar.test.mjs
 
       - name: POSIX installer syntax
         if: matrix.name == 'linux-x64'

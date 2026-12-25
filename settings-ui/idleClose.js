@@ -45,7 +45,6 @@
       resume(reason) {
         if (reasons.delete(reason) && reasons.size === 0) arm();
       },
-      isPaused: () => reasons.size > 0,
       reasons: () => Array.from(reasons),
     };
   }

@@ -12,21 +12,6 @@
   --glow: rgba(29, 185, 106, 0.18);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --bg: #0d1512;
-    --surface: rgba(21, 31, 27, 0.94);
-    --surface-muted: #1a2822;
-    --text: #f2f8f5;
-    --muted: #a9b7af;
-    --line: #2b3a32;
-    --brand: #42db86;
-    --on-brand: #052615;
-    --danger: #ff7d86;
-    --glow: rgba(66, 219, 134, 0.16);
-  }
-}
-
 :root[data-theme="light"] {
   color-scheme: light;
 }
@@ -174,6 +159,15 @@ body {
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
+/* The window has no frame: the top edge moves it. */
+.drag-strip {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 32px;
+  app-region: drag;
+  -webkit-app-region: drag;
+}
+
 .lock-card {
   position: relative;
   display: flex;
@@ -199,17 +193,18 @@ body {
 
 .lock-glyph {
   position: absolute;
-  top: 76px;
-  left: calc(50% + 12px);
-  display: grid;
-  width: 25px;
-  height: 25px;
-  place-items: center;
-  border: 3px solid var(--surface);
+  top: 70px;
+  left: calc(50% + 14px);
+  width: 30px;
+  height: 30px;
+  padding: 5px;
+  border: 3px solid var(--surface-muted);
   border-radius: 50%;
   background: var(--brand);
-  color: var(--on-brand);
-  font-size: 8px;
+  fill: none;
+  stroke: var(--on-brand);
+  stroke-linejoin: round;
+  stroke-width: 1.8;
 }
 
 h1 {

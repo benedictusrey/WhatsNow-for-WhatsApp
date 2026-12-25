@@ -5,12 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta id="theme_color" name="theme-color" content="#0d1512" />
     <title>WhatsNow — Locked</title>
-    <link rel="stylesheet" href="lock.css?v=1.0.0" />
+    <link rel="stylesheet" href="lock.css?v=2.8.0" />
   </head>
   <body>
+    <div class="drag-strip" data-tauri-drag-region></div>
     <div class="lock-card">
       <img class="lock-brand" src="app-icon.svg" alt="" aria-hidden="true" />
-      <div class="lock-glyph" aria-hidden="true">●</div>
+      <svg class="lock-glyph" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="7" width="9.6" height="6.6" rx="1.6"/><path d="M5.4 7V5.2a2.6 2.6 0 0 1 5.2 0V7"/></svg>
       <h1>WhatsNow is locked</h1>
       <p class="lock-copy">Unlock to reveal your accounts and message windows.</p>
       <input type="password" id="password" placeholder="Password" autocomplete="current-password" aria-label="Password" />
@@ -19,7 +20,7 @@
       <p id="error" class="error" role="alert"></p>
       <a id="reset" href="#" class="reset">Forgot password? Reset…</a>
     </div>
-    <script src="theme.js?v=1.0.0"></script>
-    <script src="lock.js?v=1.0.0"></script>
+    <script src="theme.js?v=2.8.0"></script>
+    <script src="lock.js?v=2.8.0"></script>
   </body>
 </html>

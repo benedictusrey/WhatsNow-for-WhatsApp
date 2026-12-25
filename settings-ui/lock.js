@@ -1,6 +1,5 @@
 // WhatsNow — authored and maintained solely by @benedictusrey.
 const invoke = window.__TAURI__?.core?.invoke ?? (async (command) => {
-  if (command === "get_theme") return "system";
   if (command === "get_lock_status") {
     return { biometric_enabled: false, biometric_label: "" };
   }
@@ -10,11 +9,6 @@ const pwd = document.getElementById("password");
 const errEl = document.getElementById("error");
 
 let busy = false;
-const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-
-function applyTheme(theme) {
-  window.WhatsNowTheme.apply(document, theme, systemDark.matches);
-}
 
 async function tryUnlock() {
   if (busy) return;
@@ -22,7 +16,6 @@ async function tryUnlock() {
   if (!password) { errEl.textContent = "Enter your password."; return; }
   busy = true;
   document.getElementById("unlock").disabled = true;
-  document.getElementById("biometric").disabled = true;
   errEl.textContent = "";
   try {
     const ok = await invoke("unlock_password", { password });
@@ -36,15 +29,14 @@ async function tryUnlock() {
   } finally {
     busy = false;
     document.getElementById("unlock").disabled = false;
-    document.getElementById("biometric").disabled = false;
   }
 }
 
+// The password stays usable while the system prompt is open.
 async function tryBiometric() {
-  if (busy) return;
-  busy = true;
-  document.getElementById("unlock").disabled = true;
-  document.getElementById("biometric").disabled = true;
+  const button = document.getElementById("biometric");
+  if (button.disabled) return;
+  button.disabled = true;
   errEl.textContent = "";
   try {
     const ok = await invoke("unlock_biometric");
@@ -52,18 +44,13 @@ async function tryBiometric() {
   } catch (e) {
     errEl.textContent = String(e);
   } finally {
-    busy = false;
-    document.getElementById("unlock").disabled = false;
-    document.getElementById("biometric").disabled = false;
+    button.disabled = false;
   }
 }
 
 async function init() {
-  try {
-    applyTheme(await invoke("get_theme"));
-  } catch (_) {
-    applyTheme("system");
-  }
+  // Rust stamped the saved theme before the first paint.
+  window.WhatsNowTheme.apply(document, document.documentElement.dataset.themeChoice);
   document.getElementById("unlock").addEventListener("click", tryUnlock);
   pwd.addEventListener("keydown", (e) => { if (e.key === "Enter") tryUnlock(); });
 

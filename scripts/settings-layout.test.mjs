@@ -16,7 +16,7 @@ const browser = await chromium.launch();
 const failures = [];
 try {
   for (const width of widths) {
-    const context = await browser.newContext({ viewport: { width, height: 780 } });
+    const context = await browser.newContext({ viewport: { width, height: width === 560 ? 640 : 780 } });
     const page = await context.newPage();
     await page.addInitScript(() => {
       const settings = {
@@ -51,6 +51,21 @@ try {
     await page.waitForLoadState("networkidle");
     await page.addStyleTag({ content: "* { transition: none !important; animation: none !important; }" });
     await page.waitForTimeout(200);
+
+    // Saving feedback must never move the page under the pointer.
+    const moved = await page.evaluate(() => {
+      const top = () => document.querySelector(".panel-stage").getBoundingClientRect().top;
+      const before = top();
+      document.getElementById("save_status").hidden = false;
+      document.getElementById("save_status_text").textContent = "Couldn't save";
+      document.getElementById("save_retry").hidden = false;
+      document.getElementById("note").textContent = "A long message. ".repeat(12);
+      const after = top();
+      document.getElementById("save_status").hidden = true;
+      document.getElementById("note").textContent = "";
+      return after - before;
+    });
+    if (moved) failures.push(`${width}px: saving feedback moves the panel by ${moved}px`);
 
     for (const theme of themes) {
       await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);

@@ -5,6 +5,21 @@ import { chromium } from "playwright";
 
 const html = await readFile(new URL("../settings-ui/index.html", import.meta.url), "utf8");
 const css = await readFile(new URL("../settings-ui/style.css", import.meta.url), "utf8");
+
+// The theme previews show the colours the chat themes really use.
+const chat = await readFile(new URL("../src-tauri/resources/chat-theme.js", import.meta.url), "utf8");
+for (const theme of ["system", "light", "graphite", "midnight", "forest", "ocean", "blush", "lavender", "candy", "aurora"]) {
+  const palette = chat.match(new RegExp(`\\n    ${theme === "system" ? "dark" : theme}: \\{([^}]*)\\}`))[1];
+  const swatch = css.match(new RegExp(`\\.theme-swatch-${theme} \\{([^}]*)\\}`))[1];
+  for (const [name, key] of [["rail", "header"], ["list", "panel"], ["chat", "page"], ["in", "incoming"], ["out", "outgoing"], ["accent", "accent"]]) {
+    assert.equal(
+      swatch.match(new RegExp(`--sw-${name}: (#\\w+)`))[1],
+      palette.match(new RegExp(`\\b${key}: "(#\\w+)"`))[1],
+      `${theme} preview ${name}`,
+    );
+  }
+}
+
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 } });

@@ -6,12 +6,12 @@ on:
       app_version:
         description: "Application version used in release filenames"
         required: true
-        default: "2.7.0"
+        default: "2.8.0"
         type: string
       release_tag:
         description: "GitHub Release tag"
         required: true
-        default: "v2.7.0"
+        default: "v2.8.0"
         type: string
       publish_release:
         description: "Create a draft GitHub Release after all builds pass"
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  APP_VERSION: ${{ github.event_name == 'push' && github.ref_name || github.event.inputs.app_version || '2.7.0' }}
+  APP_VERSION: ${{ github.event_name == 'push' && github.ref_name || github.event.inputs.app_version || '2.8.0' }}
   RELEASE_TAG: ${{ github.event.inputs.release_tag || github.ref_name }}
 
 jobs:
@@ -66,12 +66,16 @@ jobs:
           node settings-ui/theme.test.mjs
           node settings-ui/settingsAcl.test.mjs
           node settings-ui/comboToAccelerator.test.mjs
+          node settings-ui/autosave.test.mjs
+          node settings-ui/idleClose.test.mjs
           node scripts/check-docs.mjs
           node scripts/phone-routing.test.mjs
           node scripts/call-popup.test.mjs
           node scripts/settings-contrast.test.mjs
           node scripts/settings-shortcut.test.mjs
           node scripts/settings-attribution.test.mjs
+          node scripts/settings-layout.test.mjs
+          node scripts/titlebar.test.mjs
 
   build-linux:
     name: Linux installer (AppImage)

@@ -11,8 +11,6 @@ const BOOLS = [
   "always_on_top",
   "hotkey_enabled",
 ];
-const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
-let selectedTheme = "system";
 const THEME_LABELS = Object.freeze({
   system: "Dark",
   light: "Light",
@@ -59,13 +57,40 @@ function platformDefaultHotkey() {
 
 // --- Idle auto-close ------------------------------------------------------
 
-function closeWindow() {
-  const win = window.__TAURI__?.window?.getCurrentWindow();
-  if (win?.close) {
-    win.close().catch(() => window.close());
-  } else {
-    window.close();
+// Save what is still being typed, then close through the same Rust command as
+// the account windows' buttons.
+async function closeWindow() {
+  document.activeElement?.blur();
+  await Promise.race([
+    Promise.allSettled([autosave.flush(), lockSave]),
+    new Promise((resolve) => setTimeout(resolve, 1500)),
+  ]);
+  invoke("window_control", { action: "close" }).catch(() => window.close());
+}
+
+const MAXIMIZE_ICONS = Object.freeze({
+  false: "M2.6 2h6.8a.6.6 0 0 1 .6.6v6.8a.6.6 0 0 1-.6.6H2.6a.6.6 0 0 1-.6-.6V2.6a.6.6 0 0 1 .6-.6Z",
+  true:
+    "M2.6 3.5h5.3a.6.6 0 0 1 .6.6v5.3a.6.6 0 0 1-.6.6H2.6a.6.6 0 0 1-.6-.6V4.1a.6.6 0 0 1 .6-.6Z" +
+    "M4 3.5V2.3a.3.3 0 0 1 .3-.3h5.4a.3.3 0 0 1 .3.3v5.4a.3.3 0 0 1-.3.3H8.5",
+});
+
+function wireWindowButtons() {
+  for (const button of document.querySelectorAll("[data-window-action]")) {
+    const action = button.dataset.windowAction;
+    button.addEventListener("click", () => {
+      if (action === "close") closeWindow();
+      else invoke("window_control", { action }).catch(() => {});
+    });
   }
+  const toggle = document.querySelector('[data-window-action="toggle_maximize"]');
+  const sync = async () => {
+    const maximized = await window.__TAURI__?.window?.getCurrentWindow().isMaximized?.();
+    toggle.title = maximized ? "Restore window" : "Maximize window";
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.querySelector("path").setAttribute("d", MAXIMIZE_ICONS[!!maximized]);
+  };
+  window.addEventListener("resize", () => sync().catch(() => {}));
 }
 
 const idle = window.WhatsNowIdleClose.create({ idleMs: 30000, onIdle: closeWindow });
@@ -97,7 +122,6 @@ function wireIdleAndEscape() {
   if (document.hidden) idle.pause("hidden");
   idle.activity();
 
-  $("window-close").addEventListener("click", closeWindow);
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented) return;
     if (recordingHotkey || document.querySelector("dialog[open]")) return;
@@ -108,9 +132,8 @@ function wireIdleAndEscape() {
 // --- Theme ------------------------------------------------------------------
 
 function applyTheme(theme) {
-  selectedTheme = window.WhatsNowTheme.apply(document, theme, systemDark.matches);
-  const overviewTheme = $("overview_theme");
-  if (overviewTheme) overviewTheme.textContent = THEME_LABELS[selectedTheme] || "Dark";
+  const choice = window.WhatsNowTheme.apply(document, theme);
+  $("overview_theme").textContent = THEME_LABELS[choice] || "Dark";
 }
 
 function selectTheme(theme) {
@@ -129,14 +152,11 @@ function wireThemePicker() {
     input.addEventListener("change", () => {
       if (!input.checked) return;
       // Colors cross-fade only for a theme the user just picked, never on open.
-      document.documentElement.classList.add("theme-anim");
-      applyTheme(input.value);
+      if (document.startViewTransition) document.startViewTransition(() => applyTheme(input.value));
+      else applyTheme(input.value);
       autosave.queue({ theme: input.value });
     });
   }
-  systemDark.addEventListener?.("change", () => {
-    if (selectedTheme === "system") applyTheme("system");
-  });
 }
 
 // --- Notes and the save status pill ---------------------------------------
@@ -264,6 +284,8 @@ function onLoadState(state) {
   updateShortcutState();
 }
 
+let lockSave = Promise.resolve();
+
 const autosave = window.WhatsNowAutosave.create({
   invoke,
   onStatus: onAutosaveStatus,
@@ -331,28 +353,30 @@ function wireSettingControls() {
 // --- Focus and notification tools ------------------------------------------
 
 function renderFocus(status) {
-  const badge = $("focus_status");
-  const endButton = $("focus_off");
-  endButton.hidden = !status.focus_active;
-  const overview = $("overview_focus");
+  $("focus_off").hidden = !status.focus_active;
+  document.querySelector(".focus-feature").toggleAttribute("data-active", status.focus_active);
   if (!status.focus_active) {
-    badge.textContent = "Ready";
-    if (overview) overview.textContent = "Ready";
+    $("focus_status").textContent = "Focus is off";
+    $("focus_headline").textContent = "Focus is off";
+    $("focus_detail").textContent = "Alerts arrive as usual.";
+    $("overview_focus").textContent = "Off. Pause alerts while every chat stays connected.";
     return;
   }
   const totalMinutes = Math.max(1, Math.ceil(status.focus_remaining_secs / 60));
   const label = totalMinutes >= 60
     ? `${Math.floor(totalMinutes / 60)}h ${totalMinutes % 60}m`
     : `${totalMinutes}m`;
-  badge.textContent = `Focus · ${label}`;
-  if (overview) overview.textContent = `${label} left`;
+  $("focus_status").textContent = `Focus, ${label} left`;
+  $("focus_headline").textContent = `${label} left`;
+  $("focus_detail").textContent = "Alerts are paused. Every chat stays connected.";
+  $("overview_focus").textContent = `${label} left. Alerts are paused, every chat stays connected.`;
 }
 
 async function loadFocus() {
   try {
     renderFocus(await invoke("get_productivity_status"));
   } catch (e) {
-    renderFocus({ focus_active: false, focus_remaining_secs: 0 });
+    // Reading failed: keep the last known state on screen.
   }
 }
 
@@ -430,8 +454,13 @@ function wireHealth() {
       });
     });
   }
-  // The user comes back from Windows settings: refresh the verdict.
-  window.addEventListener("focus", loadHealth);
+  // The user comes back from Windows settings, a chat or the tray menu, where
+  // any of these may have changed.
+  window.addEventListener("focus", () => {
+    loadHealth();
+    loadFocus();
+    loadAccounts();
+  });
 }
 
 // --- Dialogs --------------------------------------------------------------
@@ -511,7 +540,8 @@ let accountsCache = [];
 
 function accountRow(account, { manage }) {
   const row = document.createElement("div");
-  row.className = manage ? "account-row" : "account-row compact";
+  row.className = manage ? "row account-row" : "row account-row compact";
+  row.dataset.account = account.id;
 
   const name = document.createElement("span");
   name.className = "acct-name";
@@ -542,7 +572,7 @@ function accountRow(account, { manage }) {
     button.textContent = label;
     button.setAttribute("aria-label", aria);
     if (extra.title) button.title = extra.title;
-    if (extra.pressed !== undefined) button.setAttribute("aria-pressed", String(extra.pressed));
+    button.dataset.act = extra.act || label;
     if (extra.disabled) button.disabled = true;
     button.addEventListener("click", handler);
     actions.appendChild(button);
@@ -571,7 +601,7 @@ function accountRow(account, { manage }) {
         }
       },
       {
-        pressed: !account.notifications_enabled,
+        act: "Mute",
         title: account.notifications_enabled
           ? "Pause native alerts for this account"
           : "Resume native alerts for this account",
@@ -588,7 +618,12 @@ function accountRow(account, { manage }) {
 }
 
 function renderAccounts(accounts) {
+  // Nothing changed: keep the rows, their focus and the pointer's target.
+  if (JSON.stringify(accounts) === JSON.stringify(accountsCache)) return;
   accountsCache = accounts;
+  const focused = document.activeElement?.closest?.("[data-act]");
+  const again = focused &&
+    `#${focused.closest("[data-account]").parentElement.id} [data-account="${CSS.escape(focused.closest("[data-account]").dataset.account)}"] [data-act="${focused.dataset.act}"]`;
   const list = $("accounts-list");
   const overview = $("overview_accounts_list");
   list.textContent = "";
@@ -598,6 +633,7 @@ function renderAccounts(accounts) {
     overview.appendChild(accountRow(account, { manage: false }));
   }
   applyControlGate();
+  if (again) document.querySelector(again)?.focus();
 }
 
 async function loadAccounts() {
@@ -792,6 +828,7 @@ window.addEventListener("DOMContentLoaded", () => {
   wireSettingControls();
   wireHealth();
   wireIdleAndEscape();
+  wireWindowButtons();
   wireLock();
   $("save_retry").addEventListener("click", () => retryAction?.());
   $("load_retry").addEventListener("click", () => load());
@@ -835,22 +872,30 @@ async function loadLock() {
     $("lock_on_launch").checked = s.lock_on_launch;
     $("lock_on_hide").checked = s.lock_on_hide;
     $("idle_min").value = String(Math.round(s.idle_secs / 60));
+    savedLockOptions = JSON.stringify(readLockOptions());
   }
   applyControlGate();
 }
 
+let savedLockOptions = "";
+
+function readLockOptions() {
+  const minutes = Number.parseInt($("idle_min").value, 10);
+  return {
+    lockOnLaunch: $("lock_on_launch").checked,
+    lockOnHide: $("lock_on_hide").checked,
+    idleSecs: Math.min(1440, Math.max(0, minutes || 0)) * 60,
+  };
+}
+
 function saveLockOptions() {
-  const idleMin = Number.parseInt($("idle_min").value, 10) || 0;
-  const work = () =>
-    invoke("set_app_lock_options", {
-      lockOnLaunch: $("lock_on_launch").checked,
-      lockOnHide: $("lock_on_hide").checked,
-      idleSecs: Math.max(0, idleMin) * 60,
-    });
+  const options = readLockOptions();
+  const key = JSON.stringify(options);
+  if (key === savedLockOptions) return;
   showInlineError("lock_options_error", "");
-  return trackSave(work, saveLockOptions).then((ok) => {
-    if (!ok) showInlineError("lock_options_error", "Lock options could not be saved. Try again.");
-    return ok;
+  lockSave = trackSave(() => invoke("set_app_lock_options", options), saveLockOptions).then((ok) => {
+    if (ok) savedLockOptions = key;
+    else showInlineError("lock_options_error", "Lock options could not be saved. Try again.");
   });
 }
 
@@ -896,7 +941,8 @@ function disableLock() {
 }
 
 function wireLock() {
-  $("enable_lock").addEventListener("click", async () => {
+  $("lock_form").addEventListener("submit", async (event) => {
+    event.preventDefault();
     const a = $("lock_pw1").value;
     const b = $("lock_pw2").value;
     showInlineError("lock_error", "");
@@ -946,10 +992,13 @@ function wireLock() {
   let idleTimer = 0;
   $("idle_min").addEventListener("input", () => {
     window.clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(saveLockOptions, 400);
+    // An empty field is someone still typing, not "0 = off".
+    if ($("idle_min").value !== "") idleTimer = window.setTimeout(saveLockOptions, 400);
   });
   $("idle_min").addEventListener("change", () => {
     window.clearTimeout(idleTimer);
+    if ($("idle_min").value === "") $("idle_min").value = String(JSON.parse(savedLockOptions).idleSecs / 60);
+    $("idle_min").value = String(readLockOptions().idleSecs / 60);
     saveLockOptions();
   });
 }
