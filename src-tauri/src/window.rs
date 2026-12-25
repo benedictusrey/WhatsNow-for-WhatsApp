@@ -2409,10 +2409,14 @@ fn settings_version_bootstrap(version: &str) -> String {
 /// so the window never appears dimmed or half-populated. Idempotent.
 pub fn reveal_settings_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
-        if !w.is_visible().unwrap_or(false) {
+        let unlocked = crate::lock::is_unlocked(app);
+        if reveal_allowed(w.is_visible().unwrap_or(false), unlocked) {
             center_on_monitor(&w, 0);
             let _ = w.show();
             let _ = w.set_focus();
+        } else if !unlocked {
+            // Locked while Settings was opening: it appears after the unlock.
+            crate::lock::show_after_unlock(app, "settings");
         }
     }
 }

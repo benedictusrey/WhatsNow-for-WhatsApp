@@ -75,6 +75,7 @@ jobs:
           node scripts/settings-shortcut.test.mjs
           node scripts/settings-attribution.test.mjs
           node scripts/settings-layout.test.mjs
+          node scripts/settings-close.test.mjs
           node scripts/titlebar.test.mjs
 
   build-linux:
