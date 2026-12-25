@@ -19,7 +19,7 @@ Windows builds are unsigned; macOS builds are not signed or notarized.
   without WebRTC, so WhatsApp calls could never work, and it differs per
   distribution. Since 2.8.0 the Linux app brings Chromium along: calls, screen
   sharing, and media behave the same everywhere. The price is a larger download
-  (about 125 MB).
+  (about 117 MB).
 
 The rules (accounts, app lock, notifications, settings) are one Rust crate, `core/`,
 on every system. On Linux, Electron only draws the windows and does what the Rust

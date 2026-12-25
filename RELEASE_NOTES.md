@@ -14,7 +14,7 @@ A design and reliability update. Created and maintained by
 - **A new Linux app.** Linux now brings its own Chromium (Electron), so calls and
   screen sharing are possible and WhatsNow behaves the same on every distribution.
   WebKitGTK is no longer needed. Accounts, settings and the app lock are kept; every
-  account must link the phone once more. The download is larger (about 125 MB).
+  account must link the phone once more. The download is larger (about 117 MB).
 - Settings has Minimize and Maximize next to Close.
 
 ### Changed
