@@ -1,59 +1,77 @@
-# Release WhatsNow 2.7.0
+# Release WhatsNow
 
 Maintained by [@benedictusrey](https://github.com/benedictusrey).
 
-Source and release workflows live in the public repository. No private-source
-checkout or source-access token is required. See [Publishing](PUBLISHING.md)
-and the [GitHub Desktop guide](GITHUB_DESKTOP_PUBLISHING.md).
+One release is three installers built from **the same commit**. Only macOS uses
+GitHub Actions; its minutes cost ten times a Linux minute.
 
-GitHub Actions minutes are limited. Documentation, README, and changelog edits
-never need a workflow run; do all verification locally first and push only when
-the release is ready.
+| Installer | Built | With |
+| --- | --- | --- |
+| `WhatsNow_<version>_windows_x64-setup.exe` | locally, Windows | `cargo tauri build --bundles nsis --features windows-memory` |
+| `WhatsNow_<version>_linux_x86_64.AppImage` | locally, Linux or WSL | `sh scripts/build-linux.sh` |
+| `WhatsNow_<version>_macos_universal.dmg` | GitHub Actions | **Build the macOS installer** (manual start only) |
 
-## Before freezing the source
+No push, tag, or documentation change starts a workflow.
 
-1. Match VERSION, Cargo package/lock versions, Tauri configuration, Settings cache
-   tokens, and workflow defaults to 2.7.0. Keep the existing application identity.
-2. Review the complete diff, including new native files and diagnostics. Keep
-   profiles, credentials, backups, build caches, and generated binaries out of Git.
-3. Run locally: `cargo fmt --all -- --check`, `cargo test --lib`,
-   `cargo clippy --all-targets -- -D warnings` (also with
-   `--features windows-memory,portable-mode`), every JavaScript/browser regression
-   suite listed in the `verify` job of `.github/workflows/release.yml`, the
-   documentation check, and `actionlint` on the workflow files.
-4. Preserve themes/doodles, composer/emoji behavior, compact native toasts,
-   click-to-chat routing, no-refresh phone links, account isolation, the call
-   window (opens, resizes, maximizes, closes with its call), and the account-name
-   rule (typed name, else WhatsApp profile name).
-5. On Windows, run the background-media and audio-identity fixtures and
-   `cargo run --example call-window-smoke`.
-6. Record testing limits and signing status. See [the implementation record](IMPLEMENTATION_v2.7.0.md).
-   Native synthetic tests do not certify long real calls, Windows 10, or any
-   macOS/Linux installed-app behavior.
+## 1. Prepare
 
-## Build and publish
+1. Set the version in `VERSION`, `core/Cargo.toml`, `src-tauri/Cargo.toml`,
+   `src-tauri/tauri.conf.json`, `electron-linux/package.json`, both lock files, and
+   the Settings cache tokens.
+2. Update `CHANGELOG.md`, `RELEASE_NOTES.md`, and `WhatsNow_v<version>.md`. State
+   what was not tested.
+3. Keep the locked behavior in [AGENTS.md](../AGENTS.md).
 
-Push the reviewed source, then push the matching version tag once (`v2.7.0`).
-Alternatively dispatch **Build WhatsNow cross-platform release** with
-app_version=2.7.0, release_tag=v2.7.0, and publish_release=true. Do not use both.
+## 2. Check locally
 
-The workflow runs behavior gates, builds the Linux AppImage, the universal macOS
-DMG, and the Windows setup, and creates a **draft** only after all three
-installers exist, the macOS binary is universal, and the combined
-`checksums.sha256` verifies. The `check` workflow (four-platform compile, test,
-and lint matrix) runs only when started by hand or on code pull requests; run it
-before tagging when platform-specific code changed.
+```bash
+(cd core && cargo fmt --check && cargo test && cargo clippy --all-targets -- -D warnings)
+(cd src-tauri && cargo fmt --check && cargo test --features windows-memory,portable-mode)
+(cd src-tauri && cargo clippy --all-targets --features windows-memory,portable-mode -- -D warnings)
+node --test electron-linux/test.cjs
+for test in src-tauri/resources/*.test.mjs settings-ui/*.test.mjs scripts/*.test.mjs; do node "$test" || break; done
+node scripts/check-docs.mjs
+actionlint
+```
 
-Windows artifacts are unsigned unless a trusted signing process is configured;
-macOS packages are not Developer ID signed or notarized. Do not claim otherwise
-or disable endpoint protection.
+Install and try the Windows and Linux builds. The `check` workflow repeats these
+checks on every system; it runs by hand or on pull requests that change code.
 
-Before publishing, verify the tag resolves to the build commit, download the
-installers, verify hashes, and put the changelog (see `RELEASE_NOTES.md`) in the
-release description. The changelog lives on the GitHub release page, not in the
-README. Never mix local candidates with CI packages from another revision or
-overwrite a published version.
+## 3. Build
 
-After publication, read back public status, tag/commit, the three installers plus
-manifest, and links. Submit suspected antivirus false positives through the
-vendor's official review process.
+1. Commit everything. Every installer comes from this commit.
+2. Build Windows and Linux, and copy both files to `dist/release/`.
+3. Push once, then start the macOS build on that branch:
+
+   ```bash
+   gh workflow run release.yml --ref <branch>
+   gh run list --workflow release.yml --limit 1   # shows the run and its commit
+   gh run download <run-id> --dir dist/macos
+   ```
+
+4. Copy the DMG to `dist/release/` as well.
+
+## 4. Merge the three installers
+
+```bash
+node scripts/merge-release.mjs dist/release
+```
+
+It stops unless the folder holds exactly the three installers of this version, and
+writes `checksums.sha256`.
+
+## 5. Publish
+
+1. Merge to `main` and confirm it contains the built commit.
+2. Create the draft, check it, then publish it:
+
+   ```bash
+   gh release create v<version> dist/release/* --draft --target main \
+     --title "WhatsNow <version>" --notes-file RELEASE_NOTES.md
+   gh release edit v<version> --draft=false
+   ```
+
+3. Download the public files once and compare them with `checksums.sha256`.
+
+Never replace a published file or move its tag; ship a new version. Windows builds
+are unsigned, and macOS builds are not signed or notarized: say so.

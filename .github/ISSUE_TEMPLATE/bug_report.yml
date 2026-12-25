@@ -24,7 +24,6 @@ body:
         - Windows portable
         - macOS DMG or app
         - Linux AppImage
-        - Linux Debian package
         - Source build
     validations:
       required: true

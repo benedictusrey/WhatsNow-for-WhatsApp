@@ -7,7 +7,7 @@ Copyright (c) 2026 @benedictusrey. Released under the [MIT License](LICENSE).
 
 All notable project changes are recorded here.
 
-## [2.8.0] - unreleased
+## [2.8.0] - 2026-12-25
 
 Authored and maintained by [@benedictusrey](https://github.com/benedictusrey).
 
@@ -17,6 +17,10 @@ Authored and maintained by [@benedictusrey](https://github.com/benedictusrey).
   strip in WhatsApp's own colours holds the title and Minimize, Maximize and Close.
   Dragging, double-click, screen-edge snapping by dragging and the system menu are
   Windows' own. If WhatsApp cannot load, the normal Windows frame comes back.
+- **A new Linux app.** Linux now brings its own Chromium (Electron), so calls and
+  screen sharing are possible and WhatsNow behaves the same on every distribution.
+  WebKitGTK is no longer needed. Accounts, settings and the app lock are kept; every
+  account must link the phone once more. The download is larger (about 125 MB).
 - Settings has Minimize and Maximize next to Close.
 
 ### Changed
@@ -25,6 +29,8 @@ Authored and maintained by [@benedictusrey](https://github.com/benedictusrey).
   panel, switches instead of checkboxes, a Focus panel that shows the time left,
   and theme previews drawn with the colours each chat theme really uses. All
   options, themes and rules are the same.
+- The rules for accounts, app lock, notifications and settings are one Rust crate used
+  by all three systems.
 - Settings no longer shifts: saving messages and the scrollbar have their own
   space, and a theme change fades the whole window at once.
 - The auto-lock timer waits while a call window is open, and does not raise the

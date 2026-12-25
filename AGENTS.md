@@ -82,6 +82,21 @@ User-requested; where a line below differs from an older section, this one wins.
 - **Account deletion** goes through `accounts::delete_profile` and is finished at the next
   start when a file is still open. A reset keeps the lock until all data is gone.
 
+### v2.8.0 one rule set, three hosts (2026-12-25)
+
+- **Engines (user-specified):** Windows is Rust + WebView2, macOS is Rust + WKWebView,
+  Linux is Rust + Electron. Do not bring WebKitGTK back: it has no WebRTC, so no calls.
+- **Rules live in `core/`** (Rust): accounts, app lock, notifications, settings, links,
+  tray menu. `src-tauri/` and `whatsnow-backend` call them; never copy a rule.
+- **`electron-linux/` decides nothing.** It reports events with the open, visible and
+  focused windows, and carries out the actions Rust answers with. Which page may call
+  which command comes from `src-tauri/capabilities/`, the same files Tauri uses.
+- **Keep on Linux:** sandbox and context isolation on; commands only from the top frame
+  of `https://web.whatsapp.com` or our own pages; no `backgroundThrottling: false` on
+  chats (WhatsApp would think a hidden chat is being read).
+- **Releases:** Windows and Linux are built locally, macOS on Actions by hand, all from
+  one commit, merged by `scripts/merge-release.mjs`. See `docs/RELEASING.md`.
+
 ### v2.7.0 UX update (2026-11-15)
 
 User-specified, verified by tests; do not revert without being asked.

@@ -18,8 +18,8 @@ casual access to the visible app, but it does not encrypt profile files.
 From PowerShell:
 
 ```powershell
-Get-FileHash .\WhatsNow_2.7.0_windows_x64-setup.exe -Algorithm SHA256
-Get-AuthenticodeSignature .\WhatsNow_2.7.0_windows_x64-setup.exe |
+Get-FileHash .\WhatsNow_2.8.0_windows_x64-setup.exe -Algorithm SHA256
+Get-AuthenticodeSignature .\WhatsNow_2.8.0_windows_x64-setup.exe |
   Format-List Status,StatusMessage,SignerCertificate
 ```
 
@@ -31,13 +31,13 @@ The bundled verification helper checks local Windows assets:
 
 ```powershell
 .\scripts\verify-windows-release.ps1 `
-  -Path .\release-assets\v2.7.0
+  -Path .\release-assets\v2.8.0
 ```
 
 ## Verify macOS downloads
 
 ```bash
-shasum -a 256 WhatsNow_2.7.0_macos_universal.dmg
+shasum -a 256 WhatsNow_2.8.0_macos_universal.dmg
 codesign --verify --deep --strict --verbose=2 /Applications/WhatsNow.app
 spctl --assess --type execute --verbose=2 /Applications/WhatsNow.app
 ```
@@ -45,8 +45,8 @@ spctl --assess --type execute --verbose=2 /Applications/WhatsNow.app
 ## Verify Linux downloads
 
 ```bash
-sha256sum WhatsNow_2.7.0_linux_x86_64.AppImage
-chmod +x WhatsNow_2.7.0_linux_x86_64.AppImage
+sha256sum WhatsNow_2.8.0_linux_x86_64.AppImage
+chmod +x WhatsNow_2.8.0_linux_x86_64.AppImage
 ```
 
 ## Antivirus and reputation warnings
@@ -64,7 +64,8 @@ silently swap a binary under an existing claim.
 ## Operational privacy
 
 - Disable message previews on shared or presentation devices.
-- Keep the operating system and webview runtime updated.
+- Keep the operating system updated. On Linux, Chromium is part of WhatsNow, so
+  install new WhatsNow versions too.
 - Use full-disk encryption for local session protection.
 - Remove unused accounts and revoke linked devices from WhatsApp when needed.
 - Never upload local webview profiles or authentication files to an issue.

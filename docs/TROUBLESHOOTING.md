@@ -129,7 +129,7 @@ report if the badge remains stale.
 Wait for the first WhatsApp Web page load. WhatsNow keeps a new account window
 hidden until the page finishes and then shows the login screen.
 
-Windows needs Microsoft Edge WebView2. Linux needs WebKitGTK 2.46.1 or newer.
+Windows needs Microsoft Edge WebView2. Linux needs nothing extra since 2.8.0.
 Multiple isolated accounts require macOS 14.
 
 ## The global shortcut does not work
@@ -285,9 +285,21 @@ Do not bypass OS mute or force automatic playback.
 
 ## Voice messages or calls fail
 
-Grant microphone permission to WhatsNow. WhatsApp Web and the system webview
-control call support. Linux WebKitGTK packages often omit WebRTC, so voice and
-video calls may remain unavailable even when text chat works.
+Grant microphone permission to WhatsNow. WhatsApp decides
+whether your account may call from the web.
+
+On Linux, update to 2.8.0 or newer: earlier versions used the system's WebKitGTK,
+which is normally built without call support.
+
+## The Linux app does not start
+
+Start the AppImage from a terminal and read the message.
+
+- **"fuse" or "libfuse" is missing:** add `--appimage-extract-and-run`.
+- **Nothing appears:** WhatsNow may already run in the tray, or your desktop shows no
+  tray icons (GNOME needs the AppIndicator extension). Start it again to show the window.
+- **"background service stopped":** the Rust part ended. Restart WhatsNow and report
+  it with the log if it returns.
 
 ## Windows antivirus warning
 

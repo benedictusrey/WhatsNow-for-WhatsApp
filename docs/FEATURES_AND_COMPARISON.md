@@ -1,6 +1,6 @@
 # Features and comparison
 
-WhatsNow 2.7.0 is a productivity-oriented desktop host for the official
+WhatsNow 2.8.0 is a productivity-oriented desktop host for the official
 WhatsApp Web service. It does not implement a separate messaging protocol or
 operate a chat relay.
 
@@ -18,7 +18,7 @@ operate a chat relay.
 | Focus mode | Quiet-interruption sessions, 15 minutes to 24 hours | Closing the tab |
 | App Lock | Optional password or biometric lock | Nothing |
 | Attachments | Drag and drop straight into the chat | The browser's file picker |
-| Resource use | A focused Tauri + WebView2 shell | An entire browser for one tab |
+| Resource use | A focused app; Windows and macOS use the engine they already have | An entire browser for one tab |
 
 ## Accounts
 
@@ -99,7 +99,7 @@ extensions, runtime versions, and call activity.
 
 - Lock account and Settings windows behind an application password.
 - Store an Argon2id password hash rather than the plain password.
-- Use Windows Hello, Touch ID, or supported Linux biometric services where the
+- Use Windows Hello, Touch ID, or the Linux system prompt (polkit) where the
   platform integration is available.
 - Lock on launch, hide, or idle according to the chosen preferences.
 - Keep remote WhatsApp pages limited to the small set of desktop actions they
@@ -120,7 +120,7 @@ Use BitLocker, FileVault, or LUKS for encryption at rest.
 | App Lock controls | Included | Use official and operating-system options | Use browser and operating-system options |
 | Native notification routing | Included, subject to platform limits | First-party implementation | Browser implementation |
 | Updates | GitHub Releases | Official stores and WhatsApp channels | Browser and web-service updates |
-| Source in this repository | Distribution documents and installer helpers only | Proprietary | Browser-dependent |
+| Source in this repository | Complete source, MIT | Proprietary | Browser-dependent |
 
 Choose the official desktop application when first-party support, store
 signing, or official calling behavior is the priority. Choose WhatsNow when its

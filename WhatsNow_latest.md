@@ -1,6 +1,6 @@
 # WhatsNow — current feature guide
 
-_v2.7.0 · 2026-11-15 · Created and maintained by Benedictus Reynaldo Hartanto ([@benedictusrey](https://github.com/benedictusrey))._
+_v2.8.0 · 2026-12-25 · Created and maintained by Benedictus Reynaldo Hartanto ([@benedictusrey](https://github.com/benedictusrey))._
 
 ---
 
@@ -12,12 +12,12 @@ WhatsApp or Meta product.
 **“Latest” here means the current documented version**, not a guarantee of
 validation on every platform. Download only assets
 actually attached to the [official releases](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases).
-See [v2.7.0 changes and acceptance status](docs/IMPLEMENTATION_v2.7.0.md).
+See the [changelog](CHANGELOG.md) and [what was tested](WhatsNow_v2.8.0.md).
 
 The Windows build retains NORMAL memory priority for background account/call
 webviews. Ongoing sound is not deliberately silenced by tray hiding or App Lock.
 Manual pause/mute and OS controls remain in force; background RAM may increase.
-Extended live WhatsApp playback remains unverified. In 2.7.0 a real call was checked on Windows: its window opens and closes together with the call.
+Extended live WhatsApp playback remains unverified. A real call was checked on Windows with 2.7.0: its window opens and closes together with the call.
 Owned Windows audio sessions also receive WhatsNow's name, existing icon, and
 app-specific mixer grouping. WhatsNow clears Windows' saved mute on its own audio sessions so it is never muted. This does not install an audio driver,
 or establish independent persisted-mute behavior without two-app live testing.
@@ -111,11 +111,8 @@ navigation or document refresh. Existing composer/emoji protections are retained
 Settings has Overview, Accounts, Focus, Appearance, Notifications, Preferences,
 Security, and About sections. Overview provides account, Focus, and appearance
 shortcuts. The frameless window reveals after initial paint and can close after
-30 seconds of inactivity. Use Save changes for persisted preferences; About has
-no unnecessary Save action.
-
-v2.6.1 improves action-label contrast, selected icons, badges, keyboard focus,
-and small text. About and the footer use the concise **Benedictus RH** identity,
+30 seconds of inactivity. It has Minimize, Maximize, and Close, and every change
+saves by itself. About and the footer use the concise **Benedictus RH** identity,
 with `@benedictusrey` linking to the author's GitHub profile.
 
 ## 🔗 Phone links and calling windows
@@ -138,7 +135,7 @@ Calling itself remains dependent on WhatsApp Web, OS permissions, hardware, and
 account eligibility. In 2.6.2, the maintainer confirmed working Windows calling
 after the popup/opener repair. The camera prefers full-frame capture where
 supported; the receiving phone controls display cropping. Native fixtures cover
-maximize, restore, and resize; Linux/macOS runtime calling remains unconfirmed.
+maximize, restore, and resize; calling on macOS and Linux remains unconfirmed.
 
 ## 🔐 Privacy and local protection
 
@@ -154,7 +151,10 @@ Argon2id with a random salt. App Lock is a window-access barrier, **not disk
 encryption**; use full-disk encryption for at-rest protection. Native notification
 previews may be retained by the OS, including on the lock screen.
 
-The remote WhatsApp page has restricted Tauri capabilities; Settings and lock
+On Windows, chat windows have no system frame: a thin strip in WhatsApp's colours
+holds the title and window buttons.
+
+The remote WhatsApp page may call only a few commands; Settings and lock
 commands are separately scoped. External links are validated, remote `file://`
 navigation is blocked, and attachment transfers have resource limits. These
 are defensive boundaries, not a security certification or a malware-free guarantee.
@@ -162,26 +162,22 @@ Read [Privacy](PRIVACY.md) and [Security](SECURITY.md).
 
 ## 📦 Platforms and installation
 
-| Platform | Release installer (one per OS) | Current v2.7.0 status |
+| Platform | Installer | Engine |
 | --- | --- | --- |
-| Windows x64 | Setup EXE | Built locally; unsigned |
-| Linux x64 | AppImage | Native build/validation pending |
-| macOS (Apple Silicon and Intel) | Universal DMG | Native build/validation pending |
+| Windows x64 | Setup EXE | Microsoft Edge WebView2 |
+| macOS (Apple Silicon and Intel) | Universal DMG | Apple WKWebView |
+| Linux x64 | AppImage | Chromium, included through Electron |
 
-Windows uses Microsoft Edge WebView2; Linux uses WebKitGTK; macOS uses WKWebView.
-Keep the OS and web runtime updated. Tauri does not replace these rendering
-engines. Current platform requirements and installation steps are in
-[Platform support](docs/PLATFORM_SUPPORT.md) and [Installation](docs/INSTALLATION.md).
-
-For updates, fully quit the tray app before installing/replacing the executable.
-Replacing an executable normally preserves per-user sessions; it is not a clean
+Keep the system updated. [Platform support](docs/PLATFORM_SUPPORT.md) explains the
+engines and lists what was checked; [Installation](docs/INSTALLATION.md) has the steps.
+ an executable normally preserves per-user sessions; it is not a clean
 data reset. Verify the exact package checksum and inspect its signature status.
 The currently prepared Windows files are unsigned; do not disable antivirus or
 add broad exclusions to run a package you have not verified.
 
 ## ⚡ Performance expectations and support
 
-The 2.7.0 Windows build keeps all account/call webviews at NORMAL memory
+The Windows build keeps all account/call webviews at NORMAL memory
 priority while visible, unfocused, minimized, tray-hidden, or App Locked.
 This reliability-first policy may increase background RAM. Background scripts
 and connections are not deliberately suspended. Multiple engine processes are expected.

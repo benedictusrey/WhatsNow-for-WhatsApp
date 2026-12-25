@@ -6,12 +6,12 @@
 
 <p align="center">
   <strong>Keep conversations close, without losing your focus.</strong><br>
-  A dedicated desktop workspace for WhatsApp Web · Tauri v2 + Rust
+  A dedicated desktop workspace for WhatsApp Web · Rust on every system
 </p>
 
 <p align="center">
   <a href="https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases"><img alt="GitHub releases" src="https://img.shields.io/github/v/release/benedictusrey/WhatsNow-for-WhatsApp?display_name=tag"></a>
-  <img alt="Version 2.7.0" src="https://img.shields.io/badge/version-2.7.0-087a60">
+  <img alt="Version 2.8.0" src="https://img.shields.io/badge/version-2.8.0-087a60">
   <img alt="Windows macOS Linux targets" src="https://img.shields.io/badge/targets-Windows%20%7C%20macOS%20%7C%20Linux-213547">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-6B9E3A"></a>
   <a href="https://github.com/benedictusrey"><img alt="Author benedictusrey" src="https://img.shields.io/badge/author-%40benedictusrey-111827"></a>
@@ -21,7 +21,7 @@
   <a href="https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases">Downloads</a> ·
   <a href="WhatsNow_latest.md">All features</a> ·
   <a href="docs/INSTALLATION.md">Installation</a> ·
-  <a href="docs/IMPLEMENTATION_v2.7.0.md">v2.7.0 changes</a> ·
+  <a href="CHANGELOG.md">Changes</a> ·
   <a href="SECURITY.md">Security</a>
 </p>
 
@@ -31,21 +31,16 @@ native notifications. It is created and maintained by Benedictus Reynaldo
 Hartanto ([@benedictusrey](https://github.com/benedictusrey)) and is not affiliated
 with WhatsApp or Meta.
 
-> **v2.7.0:** accounts show your own name instead of "WhatsApp", the call window
-> closes with its call, a WhatsNow button in the chat-list header opens Settings,
-> windows open centered, Settings saves instantly, and notifications stay in sync
-> with the Windows Action Center. Native tests passed; live checks on a signed-in
-> account (calls, toasts after a phone read) are listed in the
-> [implementation record](docs/IMPLEMENTATION_v2.7.0.md).
-> Download only files actually attached to a published release.
-> The artwork is illustrative, not a pixel-exact screenshot or a security certification.
+> **v2.8.0:** borderless windows on Windows, redesigned Settings and About, a calmer
+> first launch and login, a stronger app lock, and a new Linux app that can make calls.
+> See the [changelog](CHANGELOG.md) and [what was tested](WhatsNow_v2.8.0.md).
 
 ## 📋 What's new
 
 Every release's changes are listed on its
 [GitHub release page](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases),
 next to the downloads. The latest is
-[v2.7.0](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases/tag/v2.7.0).
+[v2.8.0](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases/tag/v2.8.0).
 Live service behavior is still subject to WhatsApp Web changes.
 
 ## 💬 Your conversations, with room to focus
@@ -67,7 +62,7 @@ biometric availability and service features depend on the platform and account.*
 WhatsApp Web supplies the underlying chats, groups, communities, replies,
 reactions, and other service features. WhatsNow does not independently implement
 the WhatsApp protocol. Calling, media quality, and account features depend on
-WhatsApp, its rollout, and the system webview.
+WhatsApp, its rollout, and the system.
 
 ## 🎨 A workspace that feels like yours
 
@@ -94,22 +89,21 @@ figure does **not** establish WhatsNow's total memory use; WebView2 browser,
 renderer, GPU, and utility processes may appear elsewhere. This is not a
 controlled benchmark or proof of a universal advantage over Edge or the official app.
 
-The 2.7.0 Windows build keeps WebView2 at normal memory priority even when
+The Windows build keeps WebView2 at normal memory priority even when
 hidden/minimized, favoring background media over RAM reclamation. Background
 connections are not deliberately suspended. Measure
 the complete process tree under a comparable workload. See [Windows notes](docs/WINDOWS.md).
 
 ## 📦 Choose your package
 
-| Platform | v2.7.0 installer (one per OS) | Requirement |
+| Platform | v2.8.0 installer (one per OS) | Requirement |
 | --- | --- | --- |
-| Windows x64 | `WhatsNow_2.7.0_windows_x64-setup.exe` | Updated Microsoft Edge WebView2 |
-| macOS (Apple Silicon and Intel) | `WhatsNow_2.7.0_macos_universal.dmg` | macOS 12.1+ |
-| Linux x64 | `WhatsNow_2.7.0_linux_x86_64.AppImage` (`chmod +x` after download) | Compatible WebKitGTK distribution |
+| Windows x64 | `WhatsNow_2.8.0_windows_x64-setup.exe` | Updated Microsoft Edge WebView2 |
+| macOS (Apple Silicon and Intel) | `WhatsNow_2.8.0_macos_universal.dmg` | macOS 12.1+ |
+| Linux x64 | `WhatsNow_2.8.0_linux_x86_64.AppImage` (`chmod +x` after download) | Any 64-bit desktop distribution; Chromium is included |
 
-Multiple isolated macOS accounts require macOS 14+. Native builds and
-installation checks must complete before a target is described as an available
-download. All final packages must come from the same committed revision.
+More than one account on macOS needs macOS 14+. Linux users coming from 2.7.0 link
+their phone once more, because the new app has its own browser engine.
 
 1. Open [Releases](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases)
    and choose a package actually attached to the release.
@@ -143,20 +137,15 @@ profiles, or private screenshots in public issues.
 
 ## 🔧 Development and release records
 
-The repository now contains the application source, Settings UI, scripts, and
-CI workflows. The Desktop `WhatsNow` folder is the canonical checkout.
-Build caches, recovered Git metadata, historical snapshots, and credentials
-remain local-only. See [workspace layout](docs/WORKSPACE_LAYOUT.md).
+| Folder | Contents |
+| --- | --- |
+| `core/` | The rules in Rust, shared by every system, and the Linux backend |
+| `src-tauri/` | The Windows and macOS app (Rust, Tauri) |
+| `electron-linux/` | The Linux window host |
+| `settings-ui/` | Settings, About, and the lock screen |
 
-Start with [Contributing](CONTRIBUTING.md) and the platform prerequisites in
-[Installation](docs/INSTALLATION.md). Native packaging uses
-`cargo tauri build`; Windows installer/portable packaging is also available
-through `scripts/build-windows.ps1`.
-
-For release work, follow [the acceptance checklist](docs/IMPLEMENTATION_v2.7.0.md).
-The workflow builds all platform packages from one revision and creates a
-**draft**, not an automatically published release. Preserve the pending live
-checks until they are actually confirmed.
+Start with [Contributing](CONTRIBUTING.md). Releases follow [one routine](docs/RELEASING.md):
+Windows and Linux are built locally, macOS on GitHub Actions, all from one commit.
 
 ## 🔗 Project and license
 
@@ -165,4 +154,4 @@ Created and maintained by **Benedictus Reynaldo Hartanto**
 Settings uses the concise name **Benedictus RH**.
 
 [MIT License](LICENSE) · [Third-party and retained notices](THIRD_PARTY_NOTICES) ·
-[Releases](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases) · [v2.7.0 record](WhatsNow_v2.7.0.md) · [Artwork notes](docs/assets/README.md)
+[Releases](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/releases) · [v2.8.0 record](WhatsNow_v2.8.0.md) · [Artwork notes](docs/assets/README.md)

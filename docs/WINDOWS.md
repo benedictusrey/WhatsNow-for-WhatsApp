@@ -3,9 +3,9 @@
 WhatsNow is authored and maintained solely by
 [@benedictusrey](https://github.com/benedictusrey).
 
-WhatsNow 2.7.0 ships one Windows installer on GitHub:
+WhatsNow 2.8.0 ships one Windows installer on GitHub:
 
-- `WhatsNow_2.7.0_windows_x64-setup.exe` — installer
+- `WhatsNow_2.8.0_windows_x64-setup.exe` — installer
 
 The naming is universal (`windows`, not `windows10`) — the build is intended for
 any 64-bit Windows 10 or Windows 11 system. An MSI and a portable executable can
@@ -20,7 +20,7 @@ Manual pause, mute, volume, hang-up, Quit, and OS restrictions remain in force.
 App Lock conceals content but intentionally leaves ongoing media audible.
 Background RAM may increase. Extended live WhatsApp media/call checks remain unverified;
 see [implementation and acceptance](history/IMPLEMENTATION_v2.6.3.md) and the
-[2.7.0 record](IMPLEMENTATION_v2.7.0.md).
+[2.8.0 record](../WhatsNow_v2.8.0.md).
 
 WebView2 still uses separate browser,
 renderer, GPU, and utility processes by design, and Task Manager can continue
@@ -36,7 +36,7 @@ cause instability, or pause the background scripts that WhatsNow needs.
 
 Installer:
 
-1. Download `WhatsNow_2.7.0_windows_x64-setup.exe` from the official release.
+1. Download `WhatsNow_2.8.0_windows_x64-setup.exe` from the official release.
 2. Verify its SHA-256 value against the release's `checksums.sha256`.
 3. Run the installer and launch WhatsNow normally.
 
@@ -56,5 +56,5 @@ expose the supported memory-target API.
 The source builds this variant with the `windows-memory` Cargo
 feature (see `scripts/build-windows.ps1`). The portable variant additionally
 uses `portable-mode`. The output lands in `dist/windows/` with the
-`WhatsNow_2.7.0_windows_x64-*` names (setup, MSI, portable) and
+`WhatsNow_2.8.0_windows_x64-*` names (setup, MSI, portable) and
 `checksums-windows.sha256`.

@@ -23,15 +23,17 @@ Consolidating local files does not commit, push, or publish them.
 
 | Location | Purpose | Commit policy |
 | --- | --- | --- |
-| `src-tauri/` | Rust/Tauri code, resources, capabilities, icons | Reviewed source |
+| `core/` | Rules shared by every system (Rust), and the Linux backend | Reviewed source |
+| `src-tauri/` | Windows and macOS app: Rust/Tauri code, page scripts, capabilities, icons | Reviewed source |
+| `electron-linux/` | Linux window host (Electron); `bin/`, `dist/`, `node_modules/` are local-only | Reviewed source |
 | `settings-ui/` | Local Settings interface | Reviewed source |
 | `.github/` | CI and release workflows | Reviewed source |
 | `scripts/` | Build, installer, verification, and regression tools | Reviewed tools; exclude generated screenshots |
 | `docs/` | Current guides (installation, publishing, troubleshooting, platform support) | Reviewed documentation |
 | `docs/history/` | Records of earlier versions (audits, release preparation, implementation notes, plans) | Reviewed documentation; history only |
-| root Markdown | `README.md`, `CHANGELOG.md`, `RELEASE_NOTES.md` (release page text), `WhatsNow_latest.md` (feature guide), `WhatsNow_v2.7.0.md` (record of the 2.7.0 work), policies | Reviewed documentation |
+| root Markdown | `README.md`, `CHANGELOG.md`, `RELEASE_NOTES.md` (release page text), `WhatsNow_latest.md` (feature guide), `WhatsNow_v<version>.md` (records of 2.7.0 and later), policies | Reviewed documentation |
 | `release-assets/` | Versioned upload staging and checksum records | Metadata only; package binaries ignored |
-| `dist/` | Latest local installers only (`dist/windows`); older sets were deleted and are listed in [past builds and tests](history/past_builds%26tests.md) | Local-only |
+| `dist/` | Latest local installers only (`dist/windows`, `dist/linux`, and `dist/release` for the merged set); older sets were deleted and are listed in [past builds and tests](history/past_builds%26tests.md) | Local-only |
 | `backup/` | Locked behavioral/source references | Local-only; do not alter snapshots |
 | `versions/` | Historical development snapshots and old repository mirror | Local-only; historical guidance, not a live mirror |
 | `node_modules/` | Local browser-test dependencies | Local-only |

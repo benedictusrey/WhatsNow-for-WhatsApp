@@ -20,9 +20,8 @@ Each release has exactly one installer per operating system:
 | Linux x64 | `WhatsNow_<version>_linux_x86_64.AppImage` | Runs on any mainstream distribution; run `chmod +x` once after downloading |
 
 `checksums.sha256` lists the SHA-256 of all three. The MSI, portable
-executable, `.deb`, and per-architecture macOS packages are no longer attached
-to releases; build them yourself with `scripts/build-windows.ps1` or
-`cargo tauri build` when you need them.
+executable, and per-architecture macOS packages are not attached to releases;
+build them yourself with `scripts/build-windows.ps1` or `cargo tauri build`.
 
 GitHub lists a SHA-256 digest beside each release asset. Compare that digest
 before you run a downloaded package. Windows users should also verify the
@@ -34,23 +33,23 @@ Authenticode publisher.
 
 1. Download the x64 setup executable.
 2. Check the SHA-256 checksum and inspect **Properties > Digital Signatures**
-   when a signature is present. The v2.7.0 Windows release packages are unsigned;
+   when a signature is present. The Windows release packages are unsigned;
    a missing signature must not be described as a verified publisher.
 3. Run the setup and start WhatsNow from the Start menu.
 
 PowerShell can display the signature and hash:
 
 ```powershell
-Get-AuthenticodeSignature .\WhatsNow_2.7.0_windows_x64-setup.exe |
+Get-AuthenticodeSignature .\WhatsNow_2.8.0_windows_x64-setup.exe |
   Format-List Status,StatusMessage,SignerCertificate
-Get-FileHash .\WhatsNow_2.7.0_windows_x64-setup.exe -Algorithm SHA256
+Get-FileHash .\WhatsNow_2.8.0_windows_x64-setup.exe -Algorithm SHA256
 ```
 
 The repository installer accepts a local package:
 
 ```powershell
 .\scripts\install-windows.ps1 `
-  -Source .\WhatsNow_2.7.0_windows_x64-setup.exe `
+  -Source .\WhatsNow_2.8.0_windows_x64-setup.exe `
   -ExpectedSha256 'RELEASE_SHA256'
 ```
 
@@ -66,7 +65,7 @@ The MSI is not attached to releases; build it with `scripts/build-windows.ps1`.
 Use it for managed deployment:
 
 ```powershell
-msiexec.exe /i .\WhatsNow_2.7.0_windows_x64_en-US.msi
+msiexec.exe /i .\WhatsNow_2.8.0_windows_x64_en-US.msi
 ```
 
 Your deployment system can pass its normal `msiexec` user-interface and logging
@@ -110,7 +109,7 @@ Install a downloaded DMG:
 
 ```bash
 sh ./scripts/install-macos.sh \
-  --source ./WhatsNow_2.7.0_macos_universal.dmg \
+  --source ./WhatsNow_2.8.0_macos_universal.dmg \
   --sha256 RELEASE_SHA256
 ```
 
@@ -128,13 +127,24 @@ Do not remove quarantine metadata from an unverified download.
 
 ## Linux
 
-WhatsNow requires WebKitGTK 2.46.1 or newer.
+The AppImage runs on any 64-bit desktop distribution and brings its own Chromium.
+Make it executable and start it:
 
-Install an AppImage:
+```bash
+chmod +x WhatsNow_2.8.0_linux_x86_64.AppImage
+./WhatsNow_2.8.0_linux_x86_64.AppImage
+```
+
+If your system has no FUSE, add `--appimage-extract-and-run`.
+
+**Coming from 2.7.0?** Accounts, settings, and the app lock stay, but every account
+must link the phone once more: the new engine cannot read the old login.
+
+Install it with a menu entry and the `whatsnow` command:
 
 ```bash
 sh ./scripts/install-linux.sh \
-  --source ./WhatsNow_2.7.0_linux_x86_64.AppImage \
+  --source ./WhatsNow_2.8.0_linux_x86_64.AppImage \
   --sha256 RELEASE_SHA256
 ```
 
@@ -150,19 +160,18 @@ The AppImage installer creates:
 - `~/.local/bin/whatsnow`
 - a desktop entry under `~/.local/share/applications`
 
-Install a locally built Debian package (not attached to releases) with:
+To unlock with your system password or fingerprint, install the polkit rule once
+(an AppImage cannot do this itself), then turn it on in **Settings > Security**:
 
 ```bash
-sh ./scripts/install-linux.sh --source ./WhatsNow_2.7.0_amd64.deb
+./WhatsNow_2.8.0_linux_x86_64.AppImage --appimage-extract 'resources/*.policy'
+sudo cp squashfs-root/resources/app.whatsnow.desktop.policy /usr/share/polkit-1/actions/
 ```
-
-The script uses `apt-get` or `dpkg` and asks for `sudo` only for the Debian
-package path.
 
 ## Update
 
 Close WhatsNow before replacing a portable executable or app bundle. Run the
-new installer over the existing version for NSIS, MSI, DMG, or Debian updates.
+new installer over the existing version for NSIS, MSI, or DMG updates, and replace the AppImage on Linux.
 The installer keeps your per-user account data.
 
 Back up your WhatsApp sessions through WhatsApp's supported account tools.
@@ -191,10 +200,8 @@ Remove the AppImage, launcher, and desktop entry created by the installer:
 ```bash
 rm "$HOME/.local/opt/WhatsNow/WhatsNow.AppImage"
 rm "$HOME/.local/bin/whatsnow"
-rm "$HOME/.local/share/applications/app.whatsnow.desktop"
+rm "$HOME/.local/share/applications/whatsnow.desktop"
 ```
-
-Use your package manager to remove a Debian installation.
 
 Uninstalling the application can leave per-user sessions and Settings so an
 update or reinstall can reuse them. Read [Privacy](../PRIVACY.md) before deleting

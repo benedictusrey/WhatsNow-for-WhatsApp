@@ -121,32 +121,19 @@ please review `AGENTS.md` and `docs/EMOJI_FIX.md` for architectural context.
   npm install -g @tauri-apps/cli@^2
   ```
 
-### 2. Platform Dependencies (Linux)
+### 2. Linux
 
-Debian and Ubuntu systems require the following native development libraries:
+The Linux app is `electron-linux/` plus the Rust backend in `core/`; it needs no
+system development libraries:
 
 ```bash
-sudo apt update
-sudo apt install -y \
-  libwebkit2gtk-4.1-dev \
-  libappindicator3-dev \
-  librsvg2-dev \
-  libssl-dev \
-  patchelf \
-  xdg-utils \
-  libfuse2 \
-  libxdo-dev \
-  libdbus-1-dev \
-  build-essential \
-  curl wget file
+sh scripts/build-linux.sh      # tests, then writes dist/linux/*.AppImage
+cd electron-linux && npx electron .   # runs it from the checkout afterwards
 ```
-
-*(Fedora / Arch users: install equivalent packages for `webkit2gtk-4.1`,
-`libayatana-appindicator3`, and `librsvg`.)*
 
 ### 3. Running the App in Development
 
-Clone your fork and launch the development environment:
+On Windows or macOS, clone your fork and launch the development environment:
 
 ```bash
 # Launch WhatsNow with hot-reloading for settings-ui and Rust auto-compilation
@@ -161,7 +148,11 @@ Before opening a Pull Request, please ensure all automated test suites and
 linters pass cleanly. Continuous Integration enforces these checks:
 
 ```bash
-# 1. Rust code formatting and unit tests
+# 1. Shared rules and the Linux host
+(cd core && cargo fmt --check && cargo test && cargo clippy --all-targets -- -D warnings)
+node --test electron-linux/test.cjs
+
+# Windows and macOS app
 cd src-tauri
 cargo fmt --all -- --check
 cargo test --lib

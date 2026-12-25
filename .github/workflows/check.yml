@@ -15,8 +15,8 @@ on:
 permissions:
   contents: read
 
-# Compile-check on all three desktop targets. Catches platform-specific code
-# (WebKitGTK / WebView2 / WKWebView paths) that can't be built on a single OS.
+# Compile-check on all three desktop systems. Catches platform-specific code
+# (WebView2 / WKWebView / Electron) that can't be built on a single OS.
 jobs:
   build:
     strategy:
@@ -40,13 +40,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux deps
-        if: matrix.platform == 'ubuntu-22.04'
-        run: |
-          sudo apt update
-          sudo apt install -y libwebkit2gtk-4.1-dev build-essential curl wget file \
-            libxdo-dev libdbus-1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libhunspell-dev patchelf
-
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -54,9 +47,25 @@ jobs:
 
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: "./src-tauri -> target"
+          workspaces: |
+            ./core -> target
+            ./src-tauri -> target
 
+      - name: Shared rules (test, clippy, format)
+        working-directory: core
+        shell: bash
+        run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo fmt --all -- --check
+
+      - name: Linux window host
+        if: matrix.name == 'linux-x64'
+        run: node --test electron-linux/test.cjs
+
+      # The Linux app does not use the Tauri crate.
       - name: cargo build (compile check)
+        if: matrix.name != 'linux-x64'
         working-directory: src-tauri
         run: cargo build --locked --target ${{ matrix.target }}
 
@@ -64,10 +73,12 @@ jobs:
       # pipeline, download destinations, MIME routing, and UA/client-hints
       # consistency — building alone caught none of the drop regressions.
       - name: cargo test
+        if: matrix.name != 'linux-x64'
         working-directory: src-tauri
         run: cargo test --locked
 
       - name: cargo clippy
+        if: matrix.name != 'linux-x64'
         working-directory: src-tauri
         run: cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
 
@@ -129,10 +140,11 @@ jobs:
           node scripts/settings-layout.test.mjs
           node scripts/settings-close.test.mjs
           node scripts/titlebar.test.mjs
+          node scripts/merge-release.test.mjs
 
       - name: POSIX installer syntax
         if: matrix.name == 'linux-x64'
-        run: sh -n install.sh scripts/install-linux.sh scripts/install-macos.sh
+        run: for file in install.sh scripts/*.sh; do sh -n "$file"; done
 
       - name: Authorship notice coverage
         if: matrix.name == 'linux-x64'

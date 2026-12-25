@@ -1,4 +1,4 @@
-# WhatsNow 2.8.0 — borderless windows, new Settings, calmer start
+# WhatsNow 2.8.0 — borderless windows, new Settings, a new Linux app
 
 A design and reliability update. Created and maintained by
 [@benedictusrey](https://github.com/benedictusrey).
@@ -11,6 +11,10 @@ A design and reliability update. Created and maintained by
   strip in WhatsApp's own colours holds the title and Minimize, Maximize and Close.
   Dragging, double-click, screen-edge snapping by dragging and the system menu are
   Windows' own. If WhatsApp cannot load, the normal Windows frame comes back.
+- **A new Linux app.** Linux now brings its own Chromium (Electron), so calls and
+  screen sharing are possible and WhatsNow behaves the same on every distribution.
+  WebKitGTK is no longer needed. Accounts, settings and the app lock are kept; every
+  account must link the phone once more. The download is larger (about 125 MB).
 - Settings has Minimize and Maximize next to Close.
 
 ### Changed
@@ -19,6 +23,8 @@ A design and reliability update. Created and maintained by
   panel, switches instead of checkboxes, a Focus panel that shows the time left,
   and theme previews drawn with the colours each chat theme really uses. All
   options, themes and rules are the same.
+- The rules for accounts, app lock, notifications and settings are one Rust crate used
+  by all three systems.
 - Settings no longer shifts: saving messages and the scrollbar have their own
   space, and a theme change fades the whole window at once.
 - The auto-lock timer waits while a call window is open, and does not raise the
@@ -62,7 +68,8 @@ One installer per operating system: `WhatsNow_2.8.0_windows_x64-setup.exe`
 (Windows), `WhatsNow_2.8.0_macos_universal.dmg` (macOS, Apple Silicon and Intel in
 one), and `WhatsNow_2.8.0_linux_x86_64.AppImage` (Linux; run `chmod +x` once).
 
-Fully quit WhatsNow from the tray before upgrading. Verify your download against
+Fully quit WhatsNow from the tray before upgrading. On Linux, link your phone again
+after the update. Verify your download against
 `checksums.sha256`. Windows builds are unsigned; macOS builds are not Developer ID
-signed or notarized. Live checks on a signed-in account are listed in the
-[implementation record](WhatsNow_v2.8.0.md).
+signed or notarized. What was tested, and what was not, is in the
+[2.8.0 record](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/blob/main/WhatsNow_v2.8.0.md).
