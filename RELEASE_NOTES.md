@@ -1,62 +1,67 @@
-# WhatsNow 2.7.0 — account names, tidier calls, instant Settings, synced notifications
+# WhatsNow 2.8.0 — borderless windows, new Settings, calmer start
 
-A UX and reliability update. Created and maintained by
+A design and reliability update. Created and maintained by
 [@benedictusrey](https://github.com/benedictusrey).
 
 ## What's new
 
 ### Added
-- A WhatsNow button in the chat-list header, next to WhatsApp's ⋮ menu, that opens
-  WhatsNow Settings.
-- A notification health card in Settings that shows when Windows is blocking
-  WhatsNow alerts and opens Windows notification settings.
-- A per-account unread badge on each account's taskbar button.
-- A "Connecting" frame in the call window while the call loads.
+
+- **Borderless windows on Windows.** Account windows have no system frame. A thin
+  strip in WhatsApp's own colours holds the title and Minimize, Maximize and Close.
+  Dragging, double-click, screen-edge snapping by dragging and the system menu are
+  Windows' own. If WhatsApp cannot load, the normal Windows frame comes back.
+- Settings has Minimize and Maximize next to Close.
 
 ### Changed
-- **Account names.** The tray menu, Settings and toasts show the name you typed in
-  Rename; if none is set, your WhatsApp profile name. "WhatsApp" is no longer
-  stored as the default name, and Rename can clear a typed name.
-- **Windows.** Settings opens centered on the monitor under your cursor every time;
-  the main window centers once at launch and then stays where you move it. Windows
-  saved on a removed monitor can no longer come back off-screen. Settings opens
-  only after its data has loaded, in your saved theme.
-- **Settings.** Every control saves instantly (no Save button) with a Saved or Retry
-  indicator, real dialogs for rename, remove and password changes, a tidier layout
-  that no longer crops on the Focus tab, and a 30-second idle close that pauses
-  while you are using it.
-- **Themes.** Graphite through Aurora now color the whole window, and the area
-  around the message box stays transparent like Dark and Light. The title bar is
-  tinted to the theme on Windows 11, and the lock screen gains the missing Aurora
-  palette.
-- **Notifications.** Toasts are grouped per chat and cleared from the Action Center
-  once the chat is read in WhatsNow or on your phone. A slow start no longer raises
-  toasts for chats you had already read, muted chats stay quiet, and a repeated
-  message a minute later notifies again.
+
+- **Settings, About and the lock screen are redesigned.** One layout for every
+  panel, switches instead of checkboxes, a Focus panel that shows the time left,
+  and theme previews drawn with the colours each chat theme really uses. All
+  options, themes and rules are the same.
+- Settings no longer shifts: saving messages and the scrollbar have their own
+  space, and a theme change fades the whole window at once.
+- The auto-lock timer waits while a call window is open, and does not raise the
+  password window over other work when WhatsNow sits in the tray.
+- Links that WhatsApp opens in its own popup now use the account that opened them.
 
 ### Fixed
-- **WhatsNow no longer stays muted in the Windows volume mixer.** A mute set once in the
-  mixer used to come back on every launch; WhatsNow now keeps its own sound unmuted.
-- **A call ending left an empty window behind.** The call window now closes with
-  the call.
-- A call window is no longer dropped behind the chat by a Settings change, and no
-  longer suppresses toasts while it is focused.
-- Settings, accounts and the app-lock file are written atomically, an unknown theme
-  value no longer resets your settings, a mistyped shortcut is rejected without
-  losing the working one, and wrong unlock passwords back off.
-- A freeze that could occur when switching to a personality theme.
+
+- **First launch.** One reveal path: no white or empty window, no jump, and a
+  window that was maximized comes back maximized without flashing its small size.
+- **First login.** The theme is applied before the first paint instead of after it.
+- **"Get WhatsApp for Windows" prompts** are hidden before they are drawn, and the
+  cleanup can no longer hide a chat whose name or message mentions the app.
+- **App lock.** A window that finishes loading while the app is locked stays hidden.
+  Locking within four seconds of opening Settings no longer brings Settings back on
+  top of the lock screen. The password field works while Windows Hello is open.
+- **Calls.** The call window starts in the right theme, shows its connecting screen
+  even on a slow start, and stays open while the call is in picture-in-picture.
+- **Notifications.** No alerts for old chats that appear while history loads, when
+  scrolling, or after a search or filter. Clicking several alerts opens them one by
+  one and gives up after 8 seconds instead of jumping later.
+- **Removing an account or resetting the app** now really deletes the stored
+  WhatsApp session, and finishes at the next start if a file was still in use.
+- Settings saves what you are typing before it closes, no longer reads an emptied
+  auto-lock field as "off", and keeps the keyboard focus when accounts refresh.
+- Settings opens in front when chat windows are kept on top.
 
 ### Security
-- The WhatsApp page no longer holds the raw notification grant; it can only notify
-  through WhatsNow's guarded command.
+
+- Settings and the lock screen hold only the window permissions they use, and the
+  unused `get_theme` command is gone.
+
+### Removed
+
+- Unused and duplicate page scripts, styles and helper code.
 
 ## Installation and compatibility
 
-One installer per operating system: `WhatsNow_2.7.0_windows_x64-setup.exe`
-(Windows), `WhatsNow_2.7.0_macos_universal.dmg` (macOS, Apple Silicon and Intel in
-one), and `WhatsNow_2.7.0_linux_x86_64.AppImage` (Linux; run `chmod +x` once).
+One installer per operating system: `WhatsNow_2.8.0_windows_x64-setup.exe`
+(Windows), `WhatsNow_2.8.0_macos_universal.dmg` (macOS, Apple Silicon and Intel in
+one), and `WhatsNow_2.8.0_linux_x86_64.AppImage` (Linux; run `chmod +x` once).
 
 Fully quit WhatsNow from the tray before upgrading. Verify your download against
 `checksums.sha256`. Windows builds are unsigned; macOS builds are not Developer ID
 signed or notarized. Live checks on a signed-in account are listed in the
-[implementation record](docs/IMPLEMENTATION_v2.7.0.md).
+[implementation record](WhatsNow_v2.8.0.md).

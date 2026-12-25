@@ -63,6 +63,25 @@ requires they stay EXACTLY as described. Changing any of them is a regression.
 This applies to human developers AND AI coding agents alike: do not "improve",
 "simplify", or "fix" any of the following without the user explicitly asking.
 
+### v2.8.0 borderless windows and new Settings (2026-12-25)
+
+User-requested; where a line below differs from an older section, this one wins.
+
+- **Borderless account windows (Windows only).** `titlebar.js` draws a 32 px strip
+  (title, Minimize, Maximize/Restore, Close) in WhatsApp's own colour tokens; Rust
+  (`titlebar.rs`) owns every action through `window_control`. `choose_frame` puts the
+  system frame back when the page has no strip. Never use `transform` or `contain` on
+  WhatsApp's `#app` to make room: it breaks menus and dialogs. macOS and Linux keep the
+  native frame; call windows and `wa-content` stay decorated.
+- **Settings** keeps every 2.7.0 rule and draws Minimize, Maximize and Close itself. It
+  stays out of the taskbar except while minimized. Closing saves pending edits first.
+  `--sw-*` theme previews mirror `chat-theme.js` (pinned by `settings-contrast.test.mjs`).
+- **One reveal path.** No window may be shown while the app is locked: first reveals go
+  through `reveal_allowed`, and `show_after_unlock` remembers what to show later.
+- **Window state** restores size only; the maximized state is applied with the first show.
+- **Account deletion** goes through `accounts::delete_profile` and is finished at the next
+  start when a file is still open. A reset keeps the lock until all data is gone.
+
 ### v2.7.0 UX update (2026-11-15)
 
 User-specified, verified by tests; do not revert without being asked.
@@ -219,8 +238,8 @@ Implementation (all three MUST stay consistent):
 ### 2. Settings window is a seamless frameless pop-up
 
 `.decorations(false)` + `.shadow(true)` + `.skip_taskbar(true)`, the page
-draws its own title bar ("WhatsNow — Settings" left, functional X right,
-`-webkit-app-region: drag` on the bar, `no-drag` on the X), 30 s idle
+draws its own window bar (Minimize, Maximize, Close at the right since 2.8.0,
+`-webkit-app-region: drag` on the bar, `no-drag` on the buttons), 30 s idle
 auto-close (2.7.0: paused while the pointer is over the window, a dialog or
 the shortcut recorder is active, a password/biometric command runs, or the lock
 hides the window — see the v2.7.0 section), reveal only after first paint. The frameless style is permanent:
@@ -281,7 +300,7 @@ name, with NO large icon on the toast body. This applies to EVERY toast
   re-centers on every open, account windows only at launch (cascaded +32 px per
   extra account). Do not re-center on show/toggle and do not restore saved
   positions.
-- The current version is 2.7.0; it changes only when the user explicitly asks for a bump.
+- The current version is 2.8.0; it changes only when the user explicitly asks for a bump.
 - `whatsnow --settings` opens the Settings pop-up (also forwarded to a
   running hidden instance); `--test-notification` is diagnostic-only.
 - Toast clicks route to the sender's chat via the `whatsnow:route?` launch
@@ -416,7 +435,7 @@ Also LOCKED:
 
 ## Verification (no canonical suite — ad-hoc but thorough)
 
-`cargo test --lib` (125 tests), `bridge.test.mjs`, `chat-theme.test.mjs`,
+`cargo test --lib` (132 tests), `bridge.test.mjs`, `chat-theme.test.mjs`,
 `toast-route.test.mjs`, settings-ui `theme/comboToAccelerator/settingsAcl`
 suites, then a release build (`--features windows-memory`; portable mode
 from `src-tauri` with `windows-memory,portable-mode`). The full

@@ -101,6 +101,12 @@ const commandsSource = await readFile(
   new URL("../src-tauri/src/commands.rs", import.meta.url),
   "utf8",
 );
+const windowControl = commandsSource.slice(commandsSource.indexOf("pub fn window_control"));
+assert.ok(
+  windowControl.indexOf("require_unlocked") > 0 &&
+    windowControl.indexOf("require_unlocked") < windowControl.indexOf("titlebar::run"),
+  "the window buttons must not show a locked window",
+);
 assert.ok(
   commandsSource.includes("pub fn notification_click"),
   "commands.rs must define the trusted-click command",

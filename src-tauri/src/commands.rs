@@ -265,6 +265,8 @@ pub fn window_control(window: tauri::WebviewWindow, action: String) -> Result<()
     if !accounts::is_account_label(window.label()) && window.label() != "settings" {
         return Err("forbidden".into());
     }
+    // Maximizing a hidden window would show it.
+    lock::require_unlocked(window.app_handle())?;
     let action = crate::titlebar::Action::parse(&action).ok_or("unknown window action")?;
     crate::titlebar::run(&window, &action).map_err(|e| e.to_string())
 }

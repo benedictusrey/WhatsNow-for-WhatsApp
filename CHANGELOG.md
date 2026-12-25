@@ -7,6 +7,62 @@ Copyright (c) 2026 @benedictusrey. Released under the [MIT License](LICENSE).
 
 All notable project changes are recorded here.
 
+## [2.8.0] - unreleased
+
+Authored and maintained by [@benedictusrey](https://github.com/benedictusrey).
+
+### Added
+
+- **Borderless windows on Windows.** Account windows have no system frame. A thin
+  strip in WhatsApp's own colours holds the title and Minimize, Maximize and Close.
+  Dragging, double-click, screen-edge snapping by dragging and the system menu are
+  Windows' own. If WhatsApp cannot load, the normal Windows frame comes back.
+- Settings has Minimize and Maximize next to Close.
+
+### Changed
+
+- **Settings, About and the lock screen are redesigned.** One layout for every
+  panel, switches instead of checkboxes, a Focus panel that shows the time left,
+  and theme previews drawn with the colours each chat theme really uses. All
+  options, themes and rules are the same.
+- Settings no longer shifts: saving messages and the scrollbar have their own
+  space, and a theme change fades the whole window at once.
+- The auto-lock timer waits while a call window is open, and does not raise the
+  password window over other work when WhatsNow sits in the tray.
+- Links that WhatsApp opens in its own popup now use the account that opened them.
+
+### Fixed
+
+- **First launch.** One reveal path: no white or empty window, no jump, and a
+  window that was maximized comes back maximized without flashing its small size.
+- **First login.** The theme is applied before the first paint instead of after it.
+- **"Get WhatsApp for Windows" prompts** are hidden before they are drawn, and the
+  cleanup can no longer hide a chat whose name or message mentions the app.
+- **App lock.** A window that finishes loading while the app is locked stays hidden.
+  Locking within four seconds of opening Settings no longer brings Settings back on
+  top of the lock screen. The password field works while Windows Hello is open.
+- **Calls.** The call window starts in the right theme, shows its connecting screen
+  even on a slow start, and stays open while the call is in picture-in-picture.
+- **Notifications.** No alerts for old chats that appear while history loads, when
+  scrolling, or after a search or filter. Clicking several alerts opens them one by
+  one and gives up after 8 seconds instead of jumping later.
+- **Removing an account or resetting the app** now really deletes the stored
+  WhatsApp session, and finishes at the next start if a file was still in use.
+- Settings saves what you are typing before it closes, no longer reads an emptied
+  auto-lock field as "off", and keeps the keyboard focus when accounts refresh.
+- Settings opens in front when chat windows are kept on top.
+
+### Security
+
+- Settings and the lock screen hold only the window permissions they use, and the
+  unused `get_theme` command is gone.
+
+### Removed
+
+- Unused and duplicate page scripts, styles and helper code.
+
+See the [record and test boundaries](WhatsNow_v2.8.0.md).
+
 ## [2.7.0] - 2026-11-15
 
 Authored and maintained by [@benedictusrey](https://github.com/benedictusrey).
