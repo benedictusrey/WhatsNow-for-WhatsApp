@@ -2074,21 +2074,7 @@ pub fn open_notification_target(
     let Some(window) = app.get_webview_window(&label) else {
         return;
     };
-    let Ok(route_json) = serde_json::to_string(route) else {
-        return;
-    };
-    let Ok(account_id_json) = serde_json::to_string(account_id) else {
-        return;
-    };
-    let script = format!(
-        "Promise.resolve(window.__whatsnowOpenNotificationTarget ? \
-         window.__whatsnowOpenNotificationTarget({route_json}) : false)\
-         .catch(function(){{return false;}})\
-         .then(function(){{var inv=(window.__TAURI__&&window.__TAURI__.core&&\
-         window.__TAURI__.core.invoke)||(window.__TAURI_INTERNALS__&&\
-         window.__TAURI_INTERNALS__.invoke);return inv?inv(\
-         \"activate_notification_window\",{{accountId:{account_id_json}}}):false;}});"
-    );
+    let script = crate::notify::open_target_script(account_id, route);
     if let Err(error) = window.eval(script) {
         crate::dlog::log(&format!("native toast chat routing failed: {error}"));
         show_account(app, &label);

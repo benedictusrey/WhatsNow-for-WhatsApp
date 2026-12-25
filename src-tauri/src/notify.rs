@@ -153,16 +153,6 @@ pub fn toast_group(account_id: &str, chat_key: &str) -> String {
     )
 }
 
-/// The key that identifies a chat for grouping/clearing: the chat id (jid) when
-/// the page supplied one, else its title. Empty when previews are hidden.
-pub fn chat_key_for(route: &NotificationRoute) -> String {
-    if route.chat_id.is_empty() {
-        route.chat_title.clone()
-    } else {
-        route.chat_id.clone()
-    }
-}
-
 /// Remove the Action Center toasts of ONE chat (best effort, never panics).
 pub fn clear_chat(app: &AppHandle, account_id: &str, chat_key: &str) {
     #[cfg(target_os = "windows")]

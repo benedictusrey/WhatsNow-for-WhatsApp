@@ -1,18 +1,3 @@
-#[derive(Debug, PartialEq, Eq)]
-pub enum BadgeState {
-    Clear,
-    Count(u32),
-}
-
-/// Decide what the tray should show for a given unread count.
-pub fn badge_state(count: u32) -> BadgeState {
-    if count == 0 {
-        BadgeState::Clear
-    } else {
-        BadgeState::Count(count)
-    }
-}
-
 use crate::accounts::{self, UnreadMap};
 use tauri::{
     image::Image,
@@ -20,6 +5,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager,
 };
+use whatsnow_core::menu;
 
 const ICON_NORMAL: &[u8] = include_bytes!("../icons/tray.png");
 // High-contrast badges: black fill, white digits, white ring — readable on any
@@ -104,21 +90,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Tray menu text for one account: its display name (typed label, else WhatsApp
-/// profile name), the unread count when there is one, and a muted marker.
-fn account_menu_label(account: &accounts::Account, unread: u32) -> String {
-    let name = accounts::display_name(account);
-    let mut label = if unread > 0 {
-        format!("{name} ({unread})")
-    } else {
-        name.to_string()
-    };
-    if !account.notifications_enabled {
-        label.push_str(" · muted");
-    }
-    label
-}
-
 /// Rebuild the tray menu from the current accounts list: one `acct:<id>` item per
 /// account showing `name (n)`, then productivity and app actions.
 pub fn rebuild_menu(app: &AppHandle) {
@@ -141,76 +112,21 @@ pub fn rebuild_menu(app: &AppHandle) {
         map.clone()
     };
 
-    let mut accts = f.accounts.clone();
-    accts.sort_by_key(|a| a.order);
-
     let mut builder = MenuBuilder::new(app);
-    for a in &accts {
-        let unread = counts.get(&a.id).copied().unwrap_or(0);
-        let label = account_menu_label(a, unread);
-        let item = match MenuItemBuilder::with_id(format!("acct:{}", a.id), label).build(app) {
-            Ok(i) => i,
-            Err(_) => return,
+    for entry in menu::tray_menu(&f.accounts, &counts, focus_active, lock_active) {
+        builder = match entry {
+            menu::Entry::Separator => builder.separator(),
+            menu::Entry::Item { id, label } => {
+                match MenuItemBuilder::with_id(id, label).build(app) {
+                    Ok(item) => builder.item(&item),
+                    Err(_) => return,
+                }
+            }
         };
-        builder = builder.item(&item);
     }
-
-    let Ok(accounts_item) = MenuItemBuilder::with_id("accounts", "Accounts\u{2026}").build(app)
-    else {
-        return;
-    };
-    let Ok(settings) = MenuItemBuilder::with_id("settings", "Settings").build(app) else {
-        return;
-    };
-    let Ok(reload) = MenuItemBuilder::with_id("reload", "Reload").build(app) else {
-        return;
-    };
-    let focus_id = if focus_active {
-        "focus:off"
-    } else {
-        "focus:30"
-    };
-    let focus_label = if focus_active {
-        "Resume notifications"
-    } else {
-        "Focus for 30 minutes"
-    };
-    let Ok(focus_primary) = MenuItemBuilder::with_id(focus_id, focus_label).build(app) else {
-        return;
-    };
-    let focus_hour = if focus_active {
-        None
-    } else {
-        MenuItemBuilder::with_id("focus:60", "Focus for 1 hour")
-            .build(app)
-            .ok()
-    };
-    let Ok(quit) = MenuItemBuilder::with_id("quit", "Quit").build(app) else {
-        return;
-    };
-
-    let mut tail = builder
-        .separator()
-        .item(&accounts_item)
-        .item(&settings)
-        .item(&reload)
-        .separator()
-        .item(&focus_primary);
-    if let Some(focus_hour) = &focus_hour {
-        tail = tail.item(focus_hour);
+    if let Ok(menu) = builder.build() {
+        let _ = tray.set_menu(Some(menu));
     }
-    if lock_active {
-        let Ok(lock_item) = MenuItemBuilder::with_id("lock", "Lock now").build(app) else {
-            return;
-        };
-        tail = tail.item(&lock_item);
-    }
-    let menu = match tail.item(&quit).build() {
-        Ok(m) => m,
-        Err(_) => return,
-    };
-
-    let _ = tray.set_menu(Some(menu));
 }
 
 /// Update the tray to reflect the current (aggregate) unread count.
@@ -218,26 +134,10 @@ pub fn update_badge(app: &AppHandle, count: u32) {
     let Some(tray) = app.tray_by_id("main-tray") else {
         return;
     };
-    match badge_state(count) {
-        BadgeState::Clear => {
-            let _ = tray.set_title(None::<String>);
-            let _ = tray.set_tooltip(Some("WhatsNow"));
-            if let Ok(icon) = Image::from_bytes(ICON_NORMAL) {
-                let _ = tray.set_icon(Some(icon));
-            }
-            update_window_badges(app);
-        }
-        BadgeState::Count(c) => {
-            // The tray icon stays visually clean (user preference); the unread
-            // count lives on the taskbar overlay badge and in the tooltip.
-            let _ = tray.set_title(None::<String>);
-            let _ = tray.set_tooltip(Some(format!("{c} unread — WhatsNow")));
-            if let Ok(icon) = Image::from_bytes(ICON_NORMAL) {
-                let _ = tray.set_icon(Some(icon));
-            }
-            update_window_badges(app);
-        }
-    }
+    // The icon stays visually clean (user preference): the count lives on the
+    // taskbar overlay badge and in the tooltip.
+    let _ = tray.set_tooltip(Some(menu::tray_tooltip(count)));
+    update_window_badges(app);
 }
 
 /// Recompute the aggregate unread count and re-apply every badge surface.
@@ -408,35 +308,7 @@ fn set_pixel(rgba: &mut [u8], width: u32, x: i32, y: i32, color: [u8; 4]) {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        account_menu_label, badge_state, count_badge_image, BadgeState, OVERLAY_BADGE_RADIUS,
-        OVERLAY_BADGE_SIZE,
-    };
-    use crate::accounts::AccountsFile;
-
-    #[test]
-    fn menu_label_shows_the_profile_name_not_the_product_name() {
-        let mut file = AccountsFile::default();
-        assert_eq!(account_menu_label(&file.accounts[0], 0), "WhatsApp");
-        crate::accounts::set_profile_name(&mut file, "default", "Ben").unwrap();
-        assert_eq!(account_menu_label(&file.accounts[0], 0), "Ben");
-        assert_eq!(account_menu_label(&file.accounts[0], 14), "Ben (14)");
-        crate::accounts::rename(&mut file, "default", "Work").unwrap();
-        assert_eq!(account_menu_label(&file.accounts[0], 3), "Work (3)");
-        file.accounts[0].notifications_enabled = false;
-        assert_eq!(account_menu_label(&file.accounts[0], 0), "Work · muted");
-    }
-
-    #[test]
-    fn zero_is_clear() {
-        assert_eq!(badge_state(0), BadgeState::Clear);
-    }
-
-    #[test]
-    fn positive_is_count() {
-        assert_eq!(badge_state(1), BadgeState::Count(1));
-        assert_eq!(badge_state(42), BadgeState::Count(42));
-    }
+    use super::{count_badge_image, OVERLAY_BADGE_RADIUS, OVERLAY_BADGE_SIZE};
 
     #[test]
     fn rendered_count_badge_has_visible_pixels() {

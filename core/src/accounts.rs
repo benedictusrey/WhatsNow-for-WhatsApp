@@ -202,16 +202,21 @@ pub fn id_from_label(label: &str) -> Option<&str> {
 /// Suffix of the marker file that says "this profile must be deleted".
 const DELETE_MARKER: &str = ".delete";
 
+/// Record that a stored session must be deleted at the next start.
+pub fn mark_profile_deleted(profiles: &Path, id: &str) {
+    let marked = std::fs::create_dir_all(profiles)
+        .and_then(|()| std::fs::write(profiles.join(format!("{id}{DELETE_MARKER}")), b""));
+    if let Err(error) = marked {
+        crate::dlog::log(&format!("account removal could not be recorded: {error}"));
+    }
+}
+
 /// Delete the stored session of a removed account. The engine keeps its files
 /// open for a while after the window closes, so a marker is written first:
 /// whatever cannot be deleted now is deleted at the next start, before any page
 /// exists (see `finish_deletions_in`).
 pub fn delete_profile_in(profiles: PathBuf, id: &str) {
-    let marked = std::fs::create_dir_all(&profiles)
-        .and_then(|()| std::fs::write(profiles.join(format!("{id}{DELETE_MARKER}")), b""));
-    if let Err(error) = marked {
-        crate::dlog::log(&format!("account removal could not be recorded: {error}"));
-    }
+    mark_profile_deleted(&profiles, id);
     if id == "default" {
         return;
     }
@@ -374,6 +379,20 @@ pub struct AccountView {
     pub unread: u32,
     pub open: bool,
     pub notifications_enabled: bool,
+}
+
+impl AccountView {
+    pub fn new(account: &Account, unread: u32, open: bool) -> Self {
+        Self {
+            id: account.id.clone(),
+            name: account.name.clone(),
+            display_name: display_name(account).to_string(),
+            order: account.order,
+            unread,
+            open,
+            notifications_enabled: account.notifications_enabled,
+        }
+    }
 }
 
 #[cfg(test)]

@@ -78,6 +78,54 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
     }
 }
 
+fn check_new_password(new: &str, confirm: &str) -> Result<String, String> {
+    if new != confirm {
+        return Err("passwords do not match".into());
+    }
+    if new.chars().count() < 4 {
+        return Err("password must be at least 4 characters".into());
+    }
+    hash_password(new)
+}
+
+fn check_current_password(c: &AppLockConfig, current: &str) -> Result<(), String> {
+    let phc = c.password_phc.as_ref().ok_or("app lock is not enabled")?;
+    if verify_password(current, phc) {
+        Ok(())
+    } else {
+        Err("current password is incorrect".into())
+    }
+}
+
+/// Turn the lock on by choosing its first password.
+pub fn enable(config: &Path, new: &str, confirm: &str) -> Result<(), String> {
+    let mut c = load_from(config);
+    if c.is_active() {
+        return Err("app lock is already enabled".into());
+    }
+    c.password_phc = Some(check_new_password(new, confirm)?);
+    c.enabled = true;
+    save_to(config, &c).map_err(|e| e.to_string())
+}
+
+pub fn change_password(
+    config: &Path,
+    current: &str,
+    new: &str,
+    confirm: &str,
+) -> Result<(), String> {
+    let mut c = load_from(config);
+    check_current_password(&c, current)?;
+    c.password_phc = Some(check_new_password(new, confirm)?);
+    save_to(config, &c).map_err(|e| e.to_string())
+}
+
+/// Turn the lock off: no password, no biometric unlock, default triggers.
+pub fn disable(config: &Path, current: &str) -> Result<(), String> {
+    check_current_password(&load_from(config), current)?;
+    save_to(config, &AppLockConfig::default()).map_err(|e| e.to_string())
+}
+
 const RESET_MARKER: &str = "reset-pending";
 
 /// What a reset deletes, in order: every signed-in session first, the accounts
@@ -246,5 +294,24 @@ mod tests {
         assert!(!local.exists(), "default account signed out");
         assert!(!roaming.exists(), "other accounts and the lock are gone");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn passwords_are_checked_before_anything_is_saved() {
+        let dir = std::env::temp_dir().join(format!("whatsnow-lock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(enable(&dir, "abcd", "abce").is_err());
+        assert!(enable(&dir, "abc", "abc").is_err(), "too short");
+        assert!(!load_from(&dir).is_active());
+
+        enable(&dir, "abcd", "abcd").unwrap();
+        assert!(enable(&dir, "other", "other").is_err(), "already on");
+        assert!(change_password(&dir, "wrong", "efgh", "efgh").is_err());
+        assert!(disable(&dir, "wrong").is_err());
+        change_password(&dir, "abcd", "efgh", "efgh").unwrap();
+        assert!(disable(&dir, "abcd").is_err(), "the old password is gone");
+        disable(&dir, "efgh").unwrap();
+        assert_eq!(load_from(&dir), AppLockConfig::default());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

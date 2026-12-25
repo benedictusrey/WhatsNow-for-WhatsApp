@@ -1,37 +1,11 @@
 use crate::accounts::{
     self, validate_account_label, validate_account_name, AccountView, ActiveAccount, UnreadMap,
 };
-use crate::applock::{self, AppLockConfig};
+use crate::applock;
 use crate::lock;
-use crate::notify::notification_content;
 use crate::settings::{productivity_status, ProductivityStatus, Settings};
 use serde::Serialize;
 use tauri::Manager;
-
-fn notification_context(app: &tauri::AppHandle, account_id: &str) -> Option<(String, bool, bool)> {
-    let settings = crate::settings::load(app);
-    if !crate::settings::notifications_allowed_at(&settings, crate::settings::now_epoch_secs()) {
-        return None;
-    }
-    if crate::window::has_focused_account_window(app) {
-        return None;
-    }
-
-    let accounts_file = accounts::load(app);
-    let account = accounts_file
-        .accounts
-        .iter()
-        .find(|account| account.id == account_id)?;
-    if !account.notifications_enabled {
-        return None;
-    }
-
-    Some((
-        accounts::display_name(account).to_string(),
-        accounts_file.accounts.len() > 1,
-        settings.notification_previews,
-    ))
-}
 
 /// Account-management commands must NOT be reachable from a remote WhatsApp page.
 /// Account windows carry the `wa-<id>` label; the trusted local `settings` window
@@ -77,40 +51,24 @@ pub fn notify(
     let Some(account_id) = accounts::id_from_label(window.label()) else {
         return;
     };
-    let Some((account_name, multiple_accounts, show_preview)) =
-        notification_context(&app, account_id)
-    else {
+    let settings = crate::settings::load(&app);
+    let Some((content, route)) = crate::notify::message_for(
+        &settings,
+        &accounts::load(&app),
+        account_id,
+        crate::window::has_focused_account_window(&app),
+        title,
+        body,
+        route,
+    ) else {
         crate::dlog::log("commands::notify suppressed by notification policy");
         return;
     };
-    let content = notification_content(
-        "WhatsNow",
-        &account_name,
-        multiple_accounts,
-        show_preview,
-        &title,
-        &body,
-    );
-    let duration_secs = crate::settings::load(&app).notification_preview_duration_secs;
-    let mut route = route.unwrap_or_else(|| crate::notify::NotificationRoute {
-        chat_title: title,
-        message_text: body,
-        ..Default::default()
-    });
-    // When previews are disabled, the toast launch payload must not carry
-    // message content either: it lands in the toast XML and (on Windows) on
-    // the process command line when the app was not running.
-    if !show_preview {
-        route.chat_title.clear();
-        route.chat_id.clear();
-        route.message_id.clear();
-        route.message_text.clear();
-    }
     let _ = crate::notify::show_message(
         &app,
         &content.title,
         &content.body,
-        duration_secs,
+        settings.notification_preview_duration_secs,
         account_id,
         route,
     );
@@ -458,16 +416,10 @@ fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
     let mut views: Vec<AccountView> = f
         .accounts
         .iter()
-        .map(|a| AccountView {
-            id: a.id.clone(),
-            name: a.name.clone(),
-            display_name: accounts::display_name(a).to_string(),
-            order: a.order,
-            unread: map.get(&a.id).copied().unwrap_or(0),
-            open: app
-                .get_webview_window(&accounts::window_label(&a.id))
-                .is_some(),
-            notifications_enabled: a.notifications_enabled,
+        .map(|a| {
+            let open = app.get_webview_window(&accounts::window_label(&a.id));
+            let unread = map.get(&a.id).copied().unwrap_or(0);
+            AccountView::new(a, unread, open.is_some())
         })
         .collect();
     views.sort_by_key(|v| v.order);
@@ -508,15 +460,7 @@ pub async fn add_account(
     crate::window::open_account_window(&app, &acct, false, true).map_err(|e| e.to_string())?;
     crate::tray::rebuild_menu(&app);
 
-    Ok(AccountView {
-        id: acct.id.clone(),
-        display_name: accounts::display_name(&acct).to_string(),
-        name: acct.name.clone(),
-        order: acct.order,
-        unread: 0,
-        open: true,
-        notifications_enabled: acct.notifications_enabled,
-    })
+    Ok(AccountView::new(&acct, 0, true))
 }
 
 #[tauri::command]
@@ -649,6 +593,10 @@ pub struct LockStatus {
     pub idle_secs: u32,
 }
 
+fn config_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
 /// Read-only status for BOTH the settings window and the lock screen. Never returns
 /// the password hash. Allowed from any non-remote window, even while locked.
 #[tauri::command(async)]
@@ -685,19 +633,7 @@ pub fn set_app_lock_password(
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
-    let mut c = applock::load(&app);
-    if c.is_active() {
-        return Err("app lock is already enabled".into());
-    }
-    if new != confirm {
-        return Err("passwords do not match".into());
-    }
-    if new.chars().count() < 4 {
-        return Err("password must be at least 4 characters".into());
-    }
-    c.password_phc = Some(applock::hash_password(&new)?);
-    c.enabled = true;
-    applock::save(&app, &c).map_err(|e| e.to_string())?;
+    applock::enable(&config_dir(&app)?, &new, &confirm)?;
     crate::tray::rebuild_menu(&app);
     Ok(())
 }
@@ -714,19 +650,7 @@ pub fn change_app_lock_password(
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
-    let mut c = applock::load(&app);
-    let phc = c.password_phc.clone().ok_or("app lock is not enabled")?;
-    if !applock::verify_password(&current, &phc) {
-        return Err("current password is incorrect".into());
-    }
-    if new != confirm {
-        return Err("passwords do not match".into());
-    }
-    if new.chars().count() < 4 {
-        return Err("password must be at least 4 characters".into());
-    }
-    c.password_phc = Some(applock::hash_password(&new)?);
-    applock::save(&app, &c).map_err(|e| e.to_string())
+    applock::change_password(&config_dir(&app)?, &current, &new, &confirm)
 }
 
 #[tauri::command(async)]
@@ -739,13 +663,7 @@ pub fn disable_app_lock(
         return Err("forbidden".into());
     }
     lock::require_unlocked(&app)?;
-    let mut c = applock::load(&app);
-    let phc = c.password_phc.clone().ok_or("app lock is not enabled")?;
-    if !applock::verify_password(&current, &phc) {
-        return Err("current password is incorrect".into());
-    }
-    c = AppLockConfig::default(); // fully reset: disabled, no hash, no biometric, default triggers
-    applock::save(&app, &c).map_err(|e| e.to_string())?;
+    applock::disable(&config_dir(&app)?, &current)?;
     crate::tray::rebuild_menu(&app);
     Ok(())
 }

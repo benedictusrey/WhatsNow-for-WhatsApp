@@ -9,6 +9,7 @@ pub mod applock;
 pub mod dlog;
 pub mod links;
 pub mod lock;
+pub mod menu;
 pub mod notify;
 pub mod settings;
 pub mod theme;
