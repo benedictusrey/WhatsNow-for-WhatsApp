@@ -28,8 +28,8 @@ pub struct Paths {
     pub data: PathBuf,
     /// The XDG autostart folder.
     pub autostart: PathBuf,
-    /// The command that starts WhatsNow (the AppImage file).
-    pub exec: String,
+    /// The command that starts WhatsNow: the AppImage file and any flag it needs.
+    pub command: Vec<String>,
 }
 
 pub enum Outcome {
@@ -288,7 +288,8 @@ impl Host {
         }
         if previous.is_none_or(|p| p.autostart != s.autostart) {
             let entry = &self.paths.autostart;
-            if let Err(error) = crate::desktop::set_autostart(entry, &self.paths.exec, s.autostart)
+            if let Err(error) =
+                crate::desktop::set_autostart(entry, &self.paths.command, s.autostart)
             {
                 return Some(format!("autostart could not be changed: {error}"));
             }

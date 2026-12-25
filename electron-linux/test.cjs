@@ -18,6 +18,7 @@ test("links go to a call window, WhatsApp, the browser or nowhere", () => {
     "http://web.whatsapp.com/": "browser",
     "https://web.whatsapp.com.evil.test/": "browser",
     "https://example.com/": "browser",
+    "mailto:a@example.com": "browser",
     "file:///etc/passwd": "refuse",
     "file://web.whatsapp.com/etc/passwd": "refuse",
     "javascript:alert(1)": "refuse",

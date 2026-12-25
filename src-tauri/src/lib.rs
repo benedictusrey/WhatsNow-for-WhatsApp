@@ -30,7 +30,9 @@ pub const APP_HOMEPAGE: &str = "https://github.com/benedictusrey/WhatsNow-for-Wh
 pub const APP_AUTHOR_URL: &str = "https://github.com/benedictusrey";
 
 #[cfg(not(any(windows, target_os = "macos")))]
-compile_error!("the Linux app is built from electron-linux/ and core/, see docs/PLATFORM_SUPPORT.md");
+compile_error!(
+    "the Linux app is built from electron-linux/ and core/, see docs/PLATFORM_SUPPORT.md"
+);
 
 use tauri::Manager;
 

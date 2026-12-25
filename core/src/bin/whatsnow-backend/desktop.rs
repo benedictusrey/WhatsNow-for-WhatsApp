@@ -7,11 +7,20 @@ use std::path::Path;
 /// Same file name as the earlier Tauri builds, so an old entry is replaced.
 const AUTOSTART_FILE: &str = "WhatsNow.desktop";
 
-fn autostart_entry(exec: &str) -> String {
+fn autostart_entry(command: &[String]) -> String {
+    let command: Vec<String> = command.iter().map(|part| quote(part)).collect();
+    format!(
+        "[Desktop Entry]\nType=Application\nName=WhatsNow\nComment=Starts WhatsNow in the tray\n\
+         Exec={} --minimized\nTerminal=false\n",
+        command.join(" ")
+    )
+}
+
+fn quote(part: &str) -> String {
     // Desktop Entry quoting: inside double quotes, escape these four; the string
     // value itself doubles backslashes again, and % starts a field code.
     let mut quoted = String::new();
-    for c in exec.chars() {
+    for c in part.chars() {
         match c {
             '\\' => quoted.push_str("\\\\\\\\"),
             '"' | '`' | '$' => {
@@ -22,19 +31,16 @@ fn autostart_entry(exec: &str) -> String {
             _ => quoted.push(c),
         }
     }
-    format!(
-        "[Desktop Entry]\nType=Application\nName=WhatsNow\nComment=Starts WhatsNow in the tray\n\
-         Exec=\"{quoted}\" --minimized\nTerminal=false\n"
-    )
+    format!("\"{quoted}\"")
 }
 
 /// Write or remove the autostart entry. Rewritten on every start, so a moved
 /// AppImage keeps working.
-pub fn set_autostart(folder: &Path, exec: &str, enabled: bool) -> io::Result<()> {
+pub fn set_autostart(folder: &Path, command: &[String], enabled: bool) -> io::Result<()> {
     let file = folder.join(AUTOSTART_FILE);
     if enabled {
         std::fs::create_dir_all(folder)?;
-        return std::fs::write(file, autostart_entry(exec));
+        return std::fs::write(file, autostart_entry(command));
     }
     match std::fs::remove_file(file) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -95,14 +101,16 @@ mod tests {
 
     #[test]
     fn autostart_is_written_quoted_and_removed() {
-        let entry = autostart_entry("/home/a b/100%/$x/WhatsNow.AppImage");
-        assert!(entry.contains("Exec=\"/home/a b/100%%/\\\\$x/WhatsNow.AppImage\" --minimized\n"));
+        let entry = autostart_entry(&["/home/a b/100%/$x/W.AppImage".into(), "--flag".into()]);
+        assert!(
+            entry.contains("Exec=\"/home/a b/100%%/\\\\$x/W.AppImage\" \"--flag\" --minimized\n")
+        );
 
         let folder = std::env::temp_dir().join(format!("whatsnow-start-{}", std::process::id()));
-        set_autostart(&folder, "/x", true).unwrap();
+        set_autostart(&folder, &["/x".into()], true).unwrap();
         assert!(folder.join(AUTOSTART_FILE).exists());
-        set_autostart(&folder, "/x", false).unwrap();
-        set_autostart(&folder, "/x", false).unwrap();
+        set_autostart(&folder, &[], false).unwrap();
+        set_autostart(&folder, &[], false).unwrap();
         assert!(!folder.join(AUTOSTART_FILE).exists());
         std::fs::remove_dir_all(&folder).unwrap();
     }

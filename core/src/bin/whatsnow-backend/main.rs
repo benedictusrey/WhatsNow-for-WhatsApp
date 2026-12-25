@@ -25,15 +25,15 @@ fn answer(id: &Value, result: Result<Value, String>, actions: Vec<Value>) {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let [_, config, data, autostart, exec] = args.as_slice() else {
-        eprintln!("usage: whatsnow-backend CONFIG_DIR DATA_DIR AUTOSTART_DIR COMMAND");
+    let [_, config, data, autostart, command @ ..] = args.as_slice() else {
+        eprintln!("usage: whatsnow-backend CONFIG_DIR DATA_DIR AUTOSTART_DIR COMMAND...");
         std::process::exit(2);
     };
     let host = Arc::new(Mutex::new(Host::new(Paths {
         config: PathBuf::from(config),
         data: PathBuf::from(data),
         autostart: PathBuf::from(autostart),
-        exec: exec.clone(),
+        command: command.to_vec(),
     })));
 
     // Ends when Electron closes the pipe, so the backend never outlives it.

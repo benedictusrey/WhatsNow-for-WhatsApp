@@ -19,6 +19,7 @@
   "build": {
     "appId": "app.whatsnow.desktop",
     "executableName": "whatsnow",
+    "toolsets": { "appimage": "1.0.3" },
     "directories": { "output": "dist" },
     "files": ["main.js", "backend.js", "lib.js", "preload.js"],
     "electronLanguages": ["en-US"],

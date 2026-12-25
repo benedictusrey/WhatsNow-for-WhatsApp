@@ -510,6 +510,11 @@ pub fn open_account_window(
                     Ok(window) => {
                         // A call must stay in front while the user chats.
                         let _ = window.set_always_on_top(true);
+                        // Locked between the click and this moment.
+                        if !crate::lock::is_unlocked(window.app_handle()) {
+                            let _ = window.hide();
+                            crate::lock::show_after_unlock(window.app_handle(), window.label());
+                        }
                         // Auto-allow mic/camera for popups created after boot
                         // (the chat window's handler does not cover them).
                         #[cfg(target_os = "windows")]
@@ -606,11 +611,11 @@ pub fn open_account_window(
                     let app = webview.app_handle();
                     if success {
                         let body = match path.as_ref().and_then(|p| p.file_name()) {
-                            Some(n) => {
+                            Some(n) if crate::lock::is_unlocked(app) => {
                                 format!("{} — saved to your Downloads folder.", n.to_string_lossy())
                             }
                             // macOS never reports the final path; the folder is still right.
-                            None => "Saved to your Downloads folder.".to_string(),
+                            _ => "Saved to your Downloads folder.".to_string(),
                         };
                         let _ = crate::notify::show(app, "Download complete", &body);
                     } else {

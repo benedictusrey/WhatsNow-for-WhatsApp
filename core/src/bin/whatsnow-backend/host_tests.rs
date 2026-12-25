@@ -25,7 +25,7 @@ fn bench() -> Bench {
         config: root.join("config"),
         data: root.join("data"),
         autostart: root.join("autostart"),
-        exec: "/opt/WhatsNow.AppImage".into(),
+        command: vec!["/opt/WhatsNow.AppImage".into()],
     });
     Bench {
         host,

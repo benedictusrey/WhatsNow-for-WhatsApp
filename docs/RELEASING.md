@@ -16,8 +16,8 @@ No push, tag, or documentation change starts a workflow.
 ## 1. Prepare
 
 1. Set the version in `VERSION`, `core/Cargo.toml`, `src-tauri/Cargo.toml`,
-   `src-tauri/tauri.conf.json`, `electron-linux/package.json`, both lock files, and
-   the Settings cache tokens.
+   `src-tauri/tauri.conf.json`, `electron-linux/package.json`, the three lock files
+   (`core/`, `src-tauri/`, `electron-linux/`), and the Settings cache tokens.
 2. Update `CHANGELOG.md`, `RELEASE_NOTES.md`, and `WhatsNow_v<version>.md`. State
    what was not tested.
 3. Keep the locked behavior in [AGENTS.md](../AGENTS.md).
@@ -40,7 +40,8 @@ checks on every system; it runs by hand or on pull requests that change code.
 ## 3. Build
 
 1. Commit everything. Every installer comes from this commit.
-2. Build Windows and Linux, and copy both files to `dist/release/`.
+2. Build Windows and Linux, and copy both files to `dist/release/` under the names
+   above. Tauri calls the Windows file `WhatsNow_<version>_x64-setup.exe`: rename it.
 3. Push once, then start the macOS build on that branch:
 
    ```bash

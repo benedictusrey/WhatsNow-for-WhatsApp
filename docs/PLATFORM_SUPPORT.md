@@ -30,6 +30,9 @@ program tells it to.
 - WhatsApp decides which features an account gets, including calls.
 - More than one account needs macOS 14 or newer.
 - The borderless window strip is for Windows; macOS and Linux keep their own frame.
+- Chromium's sandbox needs Linux user namespaces. Where the system blocks them
+  (`unshare -Ur true` fails, as on some Ubuntu setups), WhatsNow starts without the
+  sandbox.
 - On Wayland the desktop decides whether an app may use a global shortcut. If it
   refuses, bind `whatsnow --toggle` in the desktop's keyboard settings.
 - The tray icon needs a desktop that shows tray icons. GNOME needs the AppIndicator

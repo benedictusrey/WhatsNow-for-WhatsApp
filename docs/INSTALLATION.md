@@ -138,7 +138,8 @@ chmod +x WhatsNow_2.8.0_linux_x86_64.AppImage
 If your system has no FUSE, add `--appimage-extract-and-run`.
 
 **Coming from 2.7.0?** Accounts, settings, and the app lock stay, but every account
-must link the phone once more: the new engine cannot read the old login.
+must link the phone once more: the new engine cannot read the old login. Remove the old entry under **Linked
+devices** on your phone; its data on this computer goes when you reset WhatsNow.
 
 Install it with a menu entry and the `whatsnow` command:
 

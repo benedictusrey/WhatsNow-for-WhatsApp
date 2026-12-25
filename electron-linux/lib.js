@@ -25,7 +25,7 @@ function classifyLink(url, whatsappHosts) {
       (link.origin === CHAT_ORIGIN && /^\/call(\/|$)/.test(link.pathname));
     return call ? "call" : "whatsapp";
   }
-  return ["http:", "https:"].includes(link.protocol) ? "browser" : "refuse";
+  return ["http:", "https:", "mailto:"].includes(link.protocol) ? "browser" : "refuse";
 }
 
 /** Whether a frame may talk to Rust under this window label. */

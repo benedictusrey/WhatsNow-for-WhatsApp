@@ -30,7 +30,7 @@ What changed for users is in [CHANGELOG.md](CHANGELOG.md), locked behavior in
 | JavaScript suites | 19 passed, 3 of them new (`titlebar`, `settings-close`, `merge-release`), and 5 Linux host tests |
 | Windows 11, isolated test copy | start, reveal, Minimize, Maximize, Restore, Close to tray, reopen, offline frame, theme change, Settings buttons, lock, wrong password, unlock, lock while Settings opens, Alt+F4 in Settings with an unsaved or rejected value |
 | Windows 11, installed and signed in | the maintainer used an earlier 2.8.0 build and confirmed it works well |
-| Linux (Arch, no visible screen) | start, login page, WebRTC present, theme, Settings, accounts and separate profiles, call window opens and closes, download, lock, wrong password, unlock, lock window cannot be closed, close to tray, `--toggle`, `--settings`, `--minimized`, full reset, clean quit |
+| Linux (Arch, no visible screen) | start, login page, WebRTC present, theme, Settings, accounts and separate profiles, call window opens and closes, download, lock, wrong password, unlock, lock window cannot be closed, close to tray, `--toggle`, `--settings`, `--minimized`, full reset, clean quit, recovery after an offline start and after a page crash |
 | Linux AppImage | starts hidden on a real display with the sandbox on; `install-linux.sh` installs it with icon and menu entry |
 | macOS | code type-checked and linted for Intel on Windows |
 

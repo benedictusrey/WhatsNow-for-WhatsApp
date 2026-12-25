@@ -295,7 +295,7 @@ which is normally built without call support.
 
 Start the AppImage from a terminal and read the message.
 
-- **"fuse" or "libfuse" is missing:** add `--appimage-extract-and-run`.
+- **"fuse" or "fusermount" is missing:** add `--appimage-extract-and-run`.
 - **Nothing appears:** WhatsNow may already run in the tray, or your desktop shows no
   tray icons (GNOME needs the AppIndicator extension). Start it again to show the window.
 - **"background service stopped":** the Rust part ended. Restart WhatsNow and report

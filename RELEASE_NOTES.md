@@ -69,7 +69,7 @@ One installer per operating system: `WhatsNow_2.8.0_windows_x64-setup.exe`
 one), and `WhatsNow_2.8.0_linux_x86_64.AppImage` (Linux; run `chmod +x` once).
 
 Fully quit WhatsNow from the tray before upgrading. On Linux, link your phone again
-after the update. Verify your download against
+after the update and remove the old entry under Linked devices. Verify your download against
 `checksums.sha256`. Windows builds are unsigned; macOS builds are not Developer ID
 signed or notarized. What was tested, and what was not, is in the
 [2.8.0 record](https://github.com/benedictusrey/WhatsNow-for-WhatsApp/blob/main/WhatsNow_v2.8.0.md).

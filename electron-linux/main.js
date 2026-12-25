@@ -36,6 +36,10 @@ const BACKEND = app.isPackaged
   ? path.join(process.resourcesPath, "whatsnow-backend")
   : path.join(__dirname, "bin", "whatsnow-backend");
 const COMMAND = process.env.APPIMAGE || process.execPath;
+// Started without FUSE: every later start needs the same flag.
+const COMMAND_ARGS = path.basename(process.env.APPDIR ?? "").startsWith("appimage_extracted_")
+  ? ["--appimage-extract-and-run"]
+  : [];
 
 app.setName("WhatsNow");
 // Chromium's own files. Chat sessions live in DATA/profiles, one folder per account.
@@ -156,9 +160,9 @@ function register(label, win) {
   win.on("closed", () => windows.get(label) === win && windows.delete(label));
   win.on("page-title-updated", (event) => event.preventDefault());
   const { webContents: page } = win;
-  page.on("did-start-navigation", ({ isMainFrame, isSameDocument }) => {
-    if (isMainFrame && !isSameDocument && !waiting.has(win)) waiting.set(win, []);
-  });
+  page.on("did-navigate", () => !waiting.has(win) && waiting.set(win, []));
+  // Otherwise a page could veto closing its window, and with it Quit.
+  page.on("will-prevent-unload", (event) => event.preventDefault());
   page.on("did-finish-load", () => {
     const scripts = waiting.get(win) ?? [];
     waiting.delete(win);
@@ -198,6 +202,17 @@ function openAccount({ id, label, title, profile, hidden, focus }) {
   };
   win.webContents.once("did-finish-load", reveal);
   setTimeout(reveal, 12_000); // offline: never leave an invisible app
+  // Offline or crashed: try again, or no message would arrive until a manual reload.
+  let retry;
+  const load = () => win.isDestroyed() || win.loadURL(`${CHAT_ORIGIN}/`).catch(() => {});
+  const loadLater = () => {
+    clearTimeout(retry);
+    retry = setTimeout(load, 5_000);
+  };
+  win.webContents.on("did-fail-load", (_event, code, _text, _url, isMainFrame) => {
+    if (isMainFrame && code !== -3) loadLater(); // -3: replaced by another navigation
+  });
+  win.webContents.on("render-process-gone", loadLater);
   win.on("focus", () => send("focus", { label }));
   win.on("close", (event) => {
     if (quitting) return;
@@ -205,7 +220,7 @@ function openAccount({ id, label, title, profile, hidden, focus }) {
     send("close", { label });
   });
   guardNavigation(win.webContents, id, ses);
-  win.loadURL(`${CHAT_ORIGIN}/`).catch(() => {});
+  load();
 }
 
 /** Calls and WhatsApp links get a window of their own, everything else the browser. */
@@ -244,7 +259,12 @@ function guardNavigation(page, accountId, ses) {
     };
   });
   page.on("did-create-window", (win) => {
-    register(`wa-call-${(calls += 1)}`, win);
+    const label = `wa-call-${(calls += 1)}`;
+    register(label, win);
+    if (locked) {
+      win.hide();
+      restore.add(label);
+    }
     win.webContents.setWindowOpenHandler(({ url }) => {
       if (classifyLink(url, look.hosts) !== "refuse") openUrl(url);
       return { action: "deny" };
@@ -352,7 +372,8 @@ function prepareSession(ses) {
       downloads.delete(target);
       if (state === "cancelled") return;
       if (state === "completed") {
-        toast("Download complete", `${path.basename(target)} — saved to your Downloads folder.`);
+        const name = locked ? "Your file" : path.basename(target);
+        toast("Download complete", `${name} — saved to your Downloads folder.`);
       } else {
         toast("Download failed", "The file could not be downloaded. Please try again.");
       }
@@ -505,10 +526,13 @@ const operations = {
     }
   },
   lock() {
-    const { visible } = facts();
     locked = true;
-    restore = new Set(visible.filter((label) => label !== "lock"));
-    for (const [label, win] of windows) if (label !== "lock") win.hide();
+    restore = new Set();
+    for (const [label, win] of windows) {
+      if (label === "lock") continue;
+      if (win.isVisible() || win.isMinimized()) restore.add(label);
+      win.hide();
+    }
   },
   unlock() {
     locked = false;
@@ -541,7 +565,7 @@ const operations = {
   async relaunch() {
     const chats = [...windows].filter(([label]) => isAccount(label)).map(([, win]) => win);
     await Promise.allSettled(chats.map((win) => win.webContents.session.clearStorageData()));
-    app.relaunch({ execPath: COMMAND, args: app.isPackaged ? [] : [app.getAppPath()] });
+    app.relaunch({ execPath: COMMAND, args: app.isPackaged ? COMMAND_ARGS : [app.getAppPath()] });
     app.quit();
   },
 };
@@ -623,7 +647,7 @@ if (!app.requestSingleInstanceLock()) {
         { role: "zoomOut" }, { role: "resetZoom" }, { role: "reload" }, { role: "togglefullscreen" },
       ],
     }]));
-    backend = new Backend(BACKEND, [CONFIG, DATA, AUTOSTART, COMMAND], {
+    backend = new Backend(BACKEND, [CONFIG, DATA, AUTOSTART, COMMAND, ...COMMAND_ARGS], {
       apply,
       onExit: () => fatal("Its background service stopped. Please start WhatsNow again."),
     });
