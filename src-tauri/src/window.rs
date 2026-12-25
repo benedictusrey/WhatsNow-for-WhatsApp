@@ -5,6 +5,11 @@ use std::sync::Mutex;
 use tauri::{
     webview::PageLoadEvent, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
+use whatsnow_core::links::{
+    deep_link_open_by_phone_script, external_web_url, is_whatsapp_call_url, whatsapp_family_host,
+    whatsapp_popup_allowed,
+};
+use whatsnow_core::theme::{self, settings_theme_bootstrap, settings_version_bootstrap, Rgb};
 
 /// Account windows whose page has finished its first load (bridge injected).
 /// Toast routing must wait for this — an eval against a not-yet-loaded page
@@ -180,58 +185,6 @@ const BRIDGE_JS: &str = include_str!("../resources/bridge.js");
 const CHAT_THEME_JS: &str = include_str!("../resources/chat-theme.js");
 const SETTINGS_SHORTCUT_JS: &str = include_str!("../resources/settings-shortcut.js");
 pub(crate) const APP_ICON: &[u8] = include_bytes!("../icons/128x128.png");
-
-fn external_web_url(url: &tauri::Url) -> bool {
-    matches!(url.scheme(), "http" | "https") && !whatsapp_family_host(url)
-}
-
-/// The WhatsApp host family that always stays inside WhatsNow. EXACT host
-/// equality only (no subdomain suffixes): `web.whatsapp.com.evil.com` or
-/// `faq.whatsapp.com` (not on the user's list) keep the external-browser
-/// flow. The chat host `web.whatsapp.com` is included so the existing
-/// chat/in-page flow is unchanged; the rest are the hosts the user listed
-/// as "verified links should open in WhatsNow, not the browser".
-fn whatsapp_family_host(url: &tauri::Url) -> bool {
-    const WHATSAPP_HOSTS: [&str; 9] = [
-        "web.whatsapp.com",
-        "wa.me",
-        "chat.whatsapp.com",
-        "call.whatsapp.com",
-        "www.whatsapp.com",
-        "whatsapp.com",
-        "api.whatsapp.com",
-        "event.whatsapp.com",
-        "v.whatsapp.com",
-    ];
-    url.host_str().is_some_and(|host| {
-        WHATSAPP_HOSTS
-            .iter()
-            .any(|known| host.eq_ignore_ascii_case(known))
-    })
-}
-
-/// Whether a `window.open` request from the WhatsApp page should become a real
-/// popup window instead of being denied. Pure and unit-tested: ONLY
-/// WhatsApp-family pages may spawn a window — every other host keeps the
-/// external-browser flow.
-fn whatsapp_popup_allowed(url: &tauri::Url) -> bool {
-    url.scheme() == "https" && whatsapp_family_host(url)
-}
-
-/// Whether a popup URL is a Web Calling call stage (call.whatsapp.com/...) or
-/// the account window navigating to a call URL in place. Call stages keep
-/// their dedicated always-on-top window (the 2.6.0 fix); every other family
-/// URL shares the reusable content popup. Pure and unit-tested.
-fn is_whatsapp_call_url(url: &tauri::Url) -> bool {
-    if url.scheme() != "https" {
-        return false;
-    }
-    url.host_str().is_some_and(|host| {
-        host.eq_ignore_ascii_case("call.whatsapp.com")
-            || (host.eq_ignore_ascii_case("web.whatsapp.com")
-                && (url.path() == "/call" || url.path().starts_with("/call/")))
-    })
-}
 
 /// Open a validated web URL through the operating system.
 ///
@@ -558,7 +511,7 @@ pub fn open_account_window(
                 let theme = crate::settings::load(&new_window_app).theme;
                 let mut builder = crate::call_window::builder(&new_window_app, &label)
                     .inner_size(width, height)
-                    .theme(theme.native_theme())
+                    .theme(crate::settings::native_theme(theme))
                     .user_agent(CHROME_UA);
                 if let Some(geometry) = call_geometry {
                     builder = builder
@@ -712,7 +665,7 @@ pub fn open_account_window(
     let win = builder.build()?;
     center_on_monitor(&win, cascade);
     let _ = win.set_always_on_top(current_settings.always_on_top);
-    let _ = win.set_theme(current_settings.theme.native_theme());
+    let _ = win.set_theme(crate::settings::native_theme(current_settings.theme));
     apply_native_theme(&win, current_settings.theme);
 
     // Close-to-tray (reads the live setting so the toggle takes effect without a restart).
@@ -1602,7 +1555,7 @@ fn build_content_popup(
             .icon(tauri::image::Image::from_bytes(APP_ICON)?)?
             .inner_size(size.0, size.1)
             .min_inner_size(320.0, 240.0)
-            .theme(theme.native_theme())
+            .theme(crate::settings::native_theme(theme))
             .background_color(account_window_background(theme))
             .visible(false)
             .user_agent(CHROME_UA)
@@ -2067,18 +2020,6 @@ fn drain_pending_navigations_into(app: &AppHandle, label: &str, urls: &[String])
     }
 }
 
-/// The script that drives a deep link through the bridge's open-by-phone
-/// flow (row match → trusted click; unlisted number → native New chat search).
-fn deep_link_open_by_phone_script(phone: &str, text: Option<&str>) -> String {
-    let phone_json = serde_json::to_string(phone).unwrap_or_else(|_| "\"\"".into());
-    let text_json = serde_json::to_string(&text).unwrap_or_else(|_| "null".into());
-    format!(
-        "Promise.resolve(window.__whatsnowOpenChatByPhone ? \
-         window.__whatsnowOpenChatByPhone({phone_json}, {text_json}) : 'no-bridge')\
-         .catch(function(){{return 'no-bridge';}});"
-    )
-}
-
 /// Navigate the ACTIVE account window to a WhatsApp-family URL immediately
 /// (single-instance deep links: the window already exists). The window is
 /// shown/focused first — a tray-hidden window must not receive a navigation
@@ -2292,21 +2233,18 @@ pub fn toggle_active(app: &AppHandle) {
     }
 }
 
-/// Colour shown by an account window before WhatsApp paints (and behind it while
-/// resizing). WebView2's default is white, which flashed on every launch in the
-/// dark themes. Official Dark/Light use WhatsApp's own base colours; personality
-/// themes use their palette (the same values the Settings window starts with).
-pub(crate) fn account_window_background(theme: crate::settings::AppTheme) -> tauri::window::Color {
-    use crate::settings::AppTheme;
-
-    match theme {
-        AppTheme::System | AppTheme::Dark => tauri::window::Color(0x0b, 0x14, 0x1a, 0xff),
-        AppTheme::Light => tauri::window::Color(0xff, 0xff, 0xff, 0xff),
-        other => settings_window_background(other),
-    }
+fn opaque((r, g, b): Rgb) -> tauri::window::Color {
+    tauri::window::Color(r, g, b, 0xff)
 }
 
-type Rgb = (u8, u8, u8);
+/// See `theme::account_background`.
+pub(crate) fn account_window_background(theme: crate::settings::AppTheme) -> tauri::window::Color {
+    opaque(theme::account_window_background(theme))
+}
+
+pub(crate) fn settings_window_background(theme: crate::settings::AppTheme) -> tauri::window::Color {
+    opaque(theme::settings_window_background(theme))
+}
 
 /// Title-bar colours `(background, text)` for a personality theme: the same
 /// header and primary colours the chat theme uses (`chat-theme.js`, pinned by a
@@ -2364,68 +2302,6 @@ pub(crate) fn apply_native_theme(win: &WebviewWindow, theme: crate::settings::Ap
             };
         }
     }
-}
-
-pub(crate) fn settings_window_background(theme: crate::settings::AppTheme) -> tauri::window::Color {
-    use crate::settings::AppTheme;
-
-    match theme {
-        AppTheme::Light => tauri::window::Color(0xed, 0xf4, 0xf1, 0xff),
-        AppTheme::System | AppTheme::Dark => tauri::window::Color(0x0b, 0x12, 0x10, 0xff),
-        AppTheme::Midnight => tauri::window::Color(0x06, 0x10, 0x1d, 0xff),
-        AppTheme::Forest => tauri::window::Color(0x06, 0x13, 0x0e, 0xff),
-        AppTheme::Graphite => tauri::window::Color(0x0d, 0x10, 0x13, 0xff),
-        AppTheme::Ocean => tauri::window::Color(0x06, 0x15, 0x1b, 0xff),
-        AppTheme::Blush => tauri::window::Color(0xff, 0xf2, 0xf4, 0xff),
-        AppTheme::Lavender => tauri::window::Color(0xf5, 0xf1, 0xfc, 0xff),
-        AppTheme::Candy => tauri::window::Color(0xff, 0xf3, 0xf9, 0xff),
-        AppTheme::Aurora => tauri::window::Color(0xf7, 0xf3, 0xfb, 0xff),
-    }
-}
-
-pub(crate) fn settings_theme_bootstrap(theme: crate::settings::AppTheme) -> String {
-    let choice = serde_json::to_string(&theme).expect("serialize settings theme");
-    format!(
-        r#"(() => {{
-  const choice = {choice};
-  const apply = () => {{
-    const root = document.documentElement;
-    if (!root) return;
-    const resolved = choice === "system" ? "dark" : choice;
-    root.dataset.theme = resolved;
-    root.dataset.themeChoice = choice;
-  }};
-  apply();
-  document.addEventListener("readystatechange", apply, {{ once: true }});
-}})();"#
-    )
-}
-
-// The Settings page's About card and footer show the app version. It is
-// injected here from the compiled package version so the displayed version
-// can never drift from the binary again (the hardcoded 2.0.1 label was the
-// last stale remnant after the 2.5.0 bump). The script fills every element
-// marked with data-version-ref; the HTML ships with a neutral placeholder.
-fn settings_version_bootstrap(version: &str) -> String {
-    let version = serde_json::to_string(version).expect("serialize settings version");
-    format!(
-        r#"(() => {{
-  const version = {version};
-  const apply = () => {{
-    const refs = document.querySelectorAll("[data-version-ref]");
-    for (const el of refs) {{
-      // Update only text nodes; replacing the container would erase author links.
-      for (const node of el.childNodes) {{
-        if (node.nodeType === Node.TEXT_NODE) {{
-          node.nodeValue = node.nodeValue.replace(/WhatsNow [0-9.]+/, "WhatsNow " + version);
-        }}
-      }}
-    }}
-  }};
-  apply();
-  document.addEventListener("readystatechange", apply, {{ once: true }});
-}})();"#
-    )
 }
 
 /// Centre and show the Settings window if it is still hidden. Called by the page
@@ -2501,7 +2377,7 @@ pub fn open_settings_window(app: &AppHandle) {
         .skip_taskbar(true)
         // A normal window can never rise above a topmost chat window.
         .always_on_top(settings.always_on_top)
-        .theme(settings.theme.native_theme())
+        .theme(crate::settings::native_theme(settings.theme))
         .background_color(settings_window_background(settings.theme))
         .initialization_script(format!(
             "{}\n{}",
@@ -2549,13 +2425,10 @@ pub fn open_settings_window(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::{
-        base64_encode, centered_in_work_area, deep_link_open_by_phone_script, drop_msg_begin,
-        drop_msg_chunk_prefix, drop_msg_commit, drop_msg_end, drop_msg_reserve,
-        ensure_download_destination, external_web_url, is_whatsapp_call_url, mime_for, plan_drop,
-        settings_theme_bootstrap, settings_version_bootstrap, settings_window_background,
-        stream_chunks, summarize_skips, toggle_decision, whatsapp_family_host,
-        whatsapp_popup_allowed, DropSkips, StreamAbort, ToggleAct, CHROME_UA, DROP_CHUNK_BYTES,
-        DROP_MSG_CHUNK_SUFFIX, MAX_DROP_FILES,
+        base64_encode, centered_in_work_area, drop_msg_begin, drop_msg_chunk_prefix,
+        drop_msg_commit, drop_msg_end, drop_msg_reserve, ensure_download_destination, mime_for,
+        plan_drop, stream_chunks, summarize_skips, toggle_decision, DropSkips, StreamAbort,
+        ToggleAct, CHROME_UA, DROP_CHUNK_BYTES, DROP_MSG_CHUNK_SUFFIX, MAX_DROP_FILES,
     };
     use crate::settings::AppTheme;
 
@@ -2674,80 +2547,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_window_starts_with_the_saved_palette() {
-        assert_eq!(
-            settings_window_background(AppTheme::Midnight),
-            tauri::window::Color(0x06, 0x10, 0x1d, 0xff)
-        );
-        assert!(settings_theme_bootstrap(AppTheme::Candy).contains(r#"const choice = "candy";"#));
-        assert_eq!(
-            settings_window_background(AppTheme::Aurora),
-            tauri::window::Color(0xf7, 0xf3, 0xfb, 0xff)
-        );
-    }
-
-    #[test]
-    fn settings_window_injects_the_compiled_version_into_the_about_dialog() {
-        // The About card/footer version comes from the compiled package, never
-        // from a hardcoded label (the stale 2.0.1 text was the last remnant of
-        // the 2.5.0 bump). The injected script must target the data-version-ref
-        // elements and rewrite the WhatsNow X.Y.Z token with the real version.
-        let script = settings_version_bootstrap("2.6.0");
-        assert!(
-            script.contains(r#"querySelectorAll("[data-version-ref]")"#),
-            "version bootstrap addresses the data-version-ref elements"
-        );
-        assert!(
-            script.contains(r#"WhatsNow " + version"#),
-            "version bootstrap rewrites the WhatsNow version token"
-        );
-        assert!(
-            script.contains(r#"const version = "2.6.0";"#),
-            "the compiled version reaches the settings page script as a JS string literal"
-        );
-        // The static HTML must not carry a hardcoded version anymore.
-        let html = include_str!("../../settings-ui/index.html");
-        assert!(
-            html.contains("data-version-ref"),
-            "settings HTML marks version slots with data-version-ref"
-        );
-        assert!(
-            !html.contains("WhatsNow 2.0.1") && !html.contains("?v=2.0.1"),
-            "no hardcoded 2.0.1 remains in the settings page"
-        );
-        assert!(
-            html.contains(&format!("?v={}", env!("CARGO_PKG_VERSION"))),
-            "settings assets cache-bust on the compiled version"
-        );
-    }
-
-    #[test]
-    fn only_web_links_outside_whatsapp_are_external() {
-        let whatsapp = tauri::Url::parse("https://web.whatsapp.com/send/").unwrap();
-        let external = tauri::Url::parse("https://example.com/article").unwrap();
-        let file = tauri::Url::parse("file:///C:/private.txt").unwrap();
-        assert!(!external_web_url(&whatsapp));
-        assert!(external_web_url(&external));
-        assert!(!external_web_url(&file));
-    }
-
-    #[test]
-    fn deep_link_delivery_targets_the_bridge_open_by_phone() {
-        // The drain path hands the phone to the bridge's
-        // __whatsnowOpenChatByPhone (row match → trusted click; unknown →
-        // deliberately nothing). The eval script must call it with the JSON
-        // phone.
-        let script = deep_link_open_by_phone_script("6281234567890", Some("Hello & welcome"));
-        assert!(script.contains("__whatsnowOpenChatByPhone"));
-        assert!(script.contains("\"6281234567890\""));
-        assert!(script.contains("\"Hello & welcome\""));
-        // Absent bridge degrades to a logged no-op string, not a throw.
-        assert!(script.contains("'no-bridge'"));
-        // The promise chain swallows rejections (no unhandled rejection).
-        assert!(script.contains(".catch("));
-    }
-
-    #[test]
     fn popup_reuse_script_is_json_quoted_location_replace() {
         // The content-popup reuse path navigates via `location.replace` eval
         // (navigate() is a proven silent no-op inside the new-window handler).
@@ -2766,140 +2565,8 @@ mod tests {
     }
 
     #[test]
-    fn every_user_listed_whatsapp_host_stays_inside_whatsnow() {
-        // The user's list of hosts that must "open WhatsNow, not the browser":
-        // every one of them is in the family, on either scheme, in any case.
-        for host in [
-            "api.whatsapp.com",
-            "www.whatsapp.com",
-            "event.whatsapp.com",
-            "call.whatsapp.com",
-            "wa.me",
-            "v.whatsapp.com",
-            "whatsapp.com",
-            "chat.whatsapp.com",
-            "web.whatsapp.com",
-        ] {
-            let https = tauri::Url::parse(&format!("https://{host}/x")).unwrap();
-            let http = tauri::Url::parse(&format!("http://{host}/x")).unwrap();
-            assert!(whatsapp_family_host(&https), "{host} must be in the family");
-            assert!(whatsapp_family_host(&http), "{host} must be in the family");
-            assert!(
-                !external_web_url(&https),
-                "{host} must not go to the browser"
-            );
-            let upper = tauri::Url::parse(&format!("https://{}/x", host.to_uppercase())).unwrap();
-            assert!(
-                whatsapp_family_host(&upper),
-                "{host} match is case-insensitive"
-            );
-        }
-    }
-
-    #[test]
-    fn family_matching_is_exact_and_never_swallows_lookalikes() {
-        // Subdomain suffixing is the classic spoof: none of these may match.
-        for hostile in [
-            "https://web.whatsapp.com.evil.example.com/call",
-            "https://wa.me.evil.example.com/x",
-            "https://whatsapp.com.example.com/x",
-            "https://evilsite.com/?url=wa.me",
-            "https://wa.me.evil/x",
-        ] {
-            let url = tauri::Url::parse(hostile).unwrap();
-            assert!(!whatsapp_family_host(&url), "{hostile} must NOT be family");
-            assert!(external_web_url(&url), "{hostile} must go to the browser");
-        }
-        // A path that merely MENTIONS a family host is not the host itself.
-        let deep = tauri::Url::parse("https://example.com/redirect?url=https://wa.me/123").unwrap();
-        assert!(external_web_url(&deep));
-        // Subdomains NOT on the user's list keep today's browser flow.
-        let faq = tauri::Url::parse("https://faq.whatsapp.com/x").unwrap();
-        assert!(external_web_url(&faq));
-    }
-
-    #[test]
-    fn call_links_now_open_inside_whatsnow() {
-        // The 2.6.0 regression fix narrowed to web.whatsapp.com only; the
-        // link-routing extension must let call/invite links spawn/reuse a
-        // window instead of falling to the external browser.
-        for link in [
-            "https://call.whatsapp.com/abc123",
-            "https://chat.whatsapp.com/inviteCode",
-            "https://wa.me/15551234567",
-        ] {
-            let url = tauri::Url::parse(link).unwrap();
-            assert!(whatsapp_popup_allowed(&url), "{link} may open a window");
-            assert!(!external_web_url(&url), "{link} stays inside WhatsNow");
-        }
-        // Plain-http and non-WhatsApp hosts still never spawn windows.
-        assert!(!whatsapp_popup_allowed(
-            &tauri::Url::parse("http://wa.me/1").unwrap()
-        ));
-        assert!(!whatsapp_popup_allowed(
-            &tauri::Url::parse("https://example.com/x").unwrap()
-        ));
-    }
-
-    #[test]
-    fn call_urls_keep_their_dedicated_window() {
-        assert!(is_whatsapp_call_url(
-            &tauri::Url::parse("https://web.whatsapp.com/call/ABC123").unwrap()
-        ));
-        assert!(is_whatsapp_call_url(
-            &tauri::Url::parse("https://web.whatsapp.com/call").unwrap()
-        ));
-        assert!(!is_whatsapp_call_url(
-            &tauri::Url::parse("https://web.whatsapp.com/callback").unwrap()
-        ));
-        assert!(!is_whatsapp_call_url(
-            &tauri::Url::parse("http://call.whatsapp.com/abc").unwrap()
-        ));
-        // Call stages are the one family URL with special window behavior
-        // (always-on-top, dedicated per-call window — the 2.6.0 fix).
-        assert!(is_whatsapp_call_url(
-            &tauri::Url::parse("https://call.whatsapp.com/abc123").unwrap()
-        ));
-        assert!(is_whatsapp_call_url(
-            &tauri::Url::parse("https://CALL.WHATSAPP.COM/abc").unwrap()
-        ));
-        // Every other family host is content, not a call stage.
-        for link in [
-            "https://chat.whatsapp.com/invite",
-            "https://wa.me/15551234567",
-            "https://www.whatsapp.com/privacy",
-            "https://web.whatsapp.com/send?phone=1",
-        ] {
-            assert!(
-                !is_whatsapp_call_url(&tauri::Url::parse(link).unwrap()),
-                "{link}"
-            );
-        }
-    }
-
-    #[test]
     fn call_child_starts_blank_until_the_engine_attaches_the_opener() {
         assert_eq!(crate::call_window::initial_url().as_str(), "about:blank");
-    }
-
-    #[test]
-    fn only_whatsapp_pages_may_spawn_a_call_popup() {
-        // The Web Calling call stage arrives as window.open on the SAME origin.
-        // Anything else must keep the old behavior (external browser / deny) —
-        // a broad allow would let any page spawn app windows.
-        let allowed = |s: &str| super::whatsapp_popup_allowed(&tauri::Url::parse(s).unwrap());
-        assert!(allowed("https://web.whatsapp.com/call/ABC123"));
-        assert!(
-            allowed("https://WEB.WHATSAPP.com/"),
-            "host match is case-insensitive"
-        );
-        assert!(
-            !allowed("http://web.whatsapp.com/"),
-            "plain http never spawns a window"
-        );
-        assert!(!allowed("https://evil.example.com/call"));
-        assert!(!allowed("https://web.whatsapp.com.evil.example.com/"));
-        assert!(!allowed("file:///C:/private.txt"));
     }
 
     #[cfg(windows)]

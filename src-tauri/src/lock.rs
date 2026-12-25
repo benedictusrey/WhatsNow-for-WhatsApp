@@ -1,14 +1,13 @@
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+pub use whatsnow_core::lock::*;
 
 /// Runtime lock state. `unlocked == false` means the app is locked.
 pub struct LockState {
     pub unlocked: Mutex<bool>,
     /// Labels of windows hidden by `lock_now`, to re-show on `unlock`.
     pub hidden: Mutex<Vec<String>>,
-    /// Consecutive wrong passwords and the moment further attempts are allowed.
-    pub attempts: Mutex<(u32, Option<Instant>)>,
+    pub attempts: Mutex<Attempts>,
 }
 
 impl LockState {
@@ -16,18 +15,8 @@ impl LockState {
         Self {
             unlocked: Mutex::new(unlocked),
             hidden: Mutex::new(Vec::new()),
-            attempts: Mutex::new((0, None)),
+            attempts: Mutex::default(),
         }
-    }
-}
-
-/// Seconds to wait after `failures` consecutive wrong passwords: none for the
-/// first four, then 1, 2, 4 ... capped at 30. Pure and unit-tested.
-pub fn backoff_secs(failures: u32) -> u64 {
-    if failures < 5 {
-        0
-    } else {
-        (1u64 << (failures - 5).min(5)).min(30)
     }
 }
 
@@ -35,35 +24,23 @@ pub fn backoff_secs(failures: u32) -> u64 {
 pub fn lockout_remaining_secs(app: &AppHandle) -> Option<u64> {
     let state = app.try_state::<LockState>()?;
     let attempts = state.attempts.lock().unwrap_or_else(|e| e.into_inner());
-    let until = attempts.1?;
-    let remaining = until.checked_duration_since(Instant::now())?;
-    Some(remaining.as_secs() + u64::from(remaining.subsec_nanos() > 0))
+    attempts.remaining_secs()
 }
 
 pub fn record_unlock_failure(app: &AppHandle) {
     if let Some(state) = app.try_state::<LockState>() {
-        let mut attempts = state.attempts.lock().unwrap_or_else(|e| e.into_inner());
-        attempts.0 = attempts.0.saturating_add(1);
-        let wait = backoff_secs(attempts.0);
-        attempts.1 = (wait > 0).then(|| Instant::now() + Duration::from_secs(wait));
+        state
+            .attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .record_failure();
     }
 }
 
 pub fn record_unlock_success(app: &AppHandle) {
     if let Some(state) = app.try_state::<LockState>() {
-        *state.attempts.lock().unwrap_or_else(|e| e.into_inner()) = (0, None);
+        *state.attempts.lock().unwrap_or_else(|e| e.into_inner()) = Attempts::default();
     }
-}
-
-/// Whether a window label should be hidden behind the lock screen. Pure, unit-tested.
-/// The lock window itself is never hidden; everything user-facing (`wa-*` + settings) is.
-pub fn should_hide(label: &str) -> bool {
-    label != "lock" && (label.starts_with("wa-") || label == "settings")
-}
-
-/// Pure predicate behind the lock-window IPC guard.
-pub fn is_lock_label(label: &str) -> bool {
-    label == "lock"
 }
 
 pub fn is_lock_window(window: &tauri::Window) -> bool {
@@ -139,24 +116,6 @@ pub fn show_after_unlock(app: &AppHandle, label: &str) {
     }
 }
 
-/// What the idle watcher should do. A running call is in use even when nobody
-/// touches the mouse, and an app that sits in the tray must not put its password
-/// prompt over whatever the user is watching. Pure and unit-tested.
-#[derive(Debug, PartialEq, Eq)]
-pub enum IdleLock {
-    Wait,
-    Quiet,
-    Prompt,
-}
-
-pub fn idle_lock_decision(call_open: bool, on_screen: bool) -> IdleLock {
-    match (call_open, on_screen) {
-        (true, _) => IdleLock::Wait,
-        (false, false) => IdleLock::Quiet,
-        (false, true) => IdleLock::Prompt,
-    }
-}
-
 /// Lock because the computer was idle.
 pub fn lock_when_idle(app: &AppHandle) {
     let windows = app.webview_windows();
@@ -216,7 +175,7 @@ pub fn show_lock_window(app: &AppHandle) {
         // Start in the saved theme: the page used to open in default Dark and
         // switch after an async IPC round trip, and the webview showed white
         // until its first paint.
-        .initialization_script(crate::window::settings_theme_bootstrap(theme))
+        .initialization_script(whatsnow_core::theme::settings_theme_bootstrap(theme))
         .background_color(crate::window::settings_window_background(theme))
         .inner_size(420.0, 540.0)
         .resizable(false)
@@ -228,7 +187,7 @@ pub fn show_lock_window(app: &AppHandle) {
         .build();
 
     if let Ok(win) = built {
-        let _ = win.set_theme(theme.native_theme());
+        let _ = win.set_theme(crate::settings::native_theme(theme));
         let app_handle = app.clone();
         win.on_window_event(move |event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -237,52 +196,5 @@ pub fn show_lock_window(app: &AppHandle) {
                 }
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn should_hide_covers_accounts_and_settings() {
-        assert!(should_hide("wa-default"));
-        assert!(should_hide("wa-acct-3"));
-        assert!(should_hide("settings"));
-    }
-
-    #[test]
-    fn should_hide_never_hides_the_lock_window() {
-        assert!(!should_hide("lock"));
-        assert!(!should_hide("some-future-internal-panel"));
-    }
-
-    #[test]
-    fn backoff_grows_after_five_failures_and_is_capped() {
-        for failures in 0..5 {
-            assert_eq!(backoff_secs(failures), 0);
-        }
-        assert_eq!(backoff_secs(5), 1);
-        assert_eq!(backoff_secs(6), 2);
-        assert_eq!(backoff_secs(7), 4);
-        assert_eq!(backoff_secs(8), 8);
-        assert_eq!(backoff_secs(9), 16);
-        assert_eq!(backoff_secs(10), 30);
-        assert_eq!(backoff_secs(u32::MAX), 30);
-    }
-
-    #[test]
-    fn idle_lock_waits_for_calls_and_stays_quiet_in_the_tray() {
-        assert_eq!(idle_lock_decision(true, true), IdleLock::Wait);
-        assert_eq!(idle_lock_decision(true, false), IdleLock::Wait);
-        assert_eq!(idle_lock_decision(false, false), IdleLock::Quiet);
-        assert_eq!(idle_lock_decision(false, true), IdleLock::Prompt);
-    }
-
-    #[test]
-    fn is_lock_label_matches_only_lock() {
-        assert!(is_lock_label("lock"));
-        assert!(!is_lock_label("settings"));
-        assert!(!is_lock_label("wa-default"));
     }
 }

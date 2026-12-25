@@ -1,44 +1,12 @@
-use crate::accounts::{self, ActiveAccount, UnreadMap};
+use crate::accounts::{
+    self, validate_account_label, validate_account_name, AccountView, ActiveAccount, UnreadMap,
+};
 use crate::applock::{self, AppLockConfig};
 use crate::lock;
-use crate::settings::Settings;
+use crate::notify::notification_content;
+use crate::settings::{productivity_status, ProductivityStatus, Settings};
 use serde::Serialize;
 use tauri::Manager;
-
-#[derive(Debug, PartialEq, Eq)]
-struct NotificationContent {
-    title: String,
-    body: String,
-}
-
-fn notification_content(
-    app_name: &str,
-    account_name: &str,
-    multiple_accounts: bool,
-    show_preview: bool,
-    page_title: &str,
-    page_body: &str,
-) -> NotificationContent {
-    if !show_preview {
-        return NotificationContent {
-            title: if multiple_accounts {
-                format!("{app_name} — {account_name}")
-            } else {
-                app_name.to_string()
-            },
-            body: "You have a new WhatsApp message.".to_string(),
-        };
-    }
-
-    NotificationContent {
-        title: if multiple_accounts {
-            format!("{account_name}: {page_title}")
-        } else {
-            page_title.to_string()
-        },
-        body: page_body.to_string(),
-    }
-}
 
 fn notification_context(app: &tauri::AppHandle, account_id: &str) -> Option<(String, bool, bool)> {
     let settings = crate::settings::load(app);
@@ -83,29 +51,6 @@ fn is_remote_label(label: &str) -> bool {
 
 fn notification_activation_allowed(caller_label: &str, account_id: &str) -> bool {
     caller_label == accounts::window_label(account_id)
-}
-
-fn validate_account_name(name: &str) -> Result<&str, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("account name cannot be empty".into());
-    }
-    if trimmed.chars().count() > 60 {
-        return Err("account name must be 60 characters or fewer".into());
-    }
-    if trimmed.chars().any(char::is_control) {
-        return Err("account name cannot contain control characters".into());
-    }
-    Ok(trimmed)
-}
-
-/// Rename accepts an empty value: it clears the typed label so the account shows
-/// WhatsApp's own profile name again. Every other rule matches a new account name.
-fn validate_account_label(name: &str) -> Result<&str, String> {
-    if name.trim().is_empty() {
-        return Ok("");
-    }
-    validate_account_name(name)
 }
 
 #[tauri::command]
@@ -415,21 +360,6 @@ pub fn set_settings(
     Ok(crate::settings::apply(&app, Some(&previous), &settings))
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct ProductivityStatus {
-    pub focus_active: bool,
-    pub focus_until_epoch_secs: u64,
-    pub focus_remaining_secs: u64,
-}
-
-fn productivity_status(settings: &Settings, now_epoch_secs: u64) -> ProductivityStatus {
-    ProductivityStatus {
-        focus_active: crate::settings::focus_active_at(settings, now_epoch_secs),
-        focus_until_epoch_secs: settings.focus_until_epoch_secs,
-        focus_remaining_secs: crate::settings::focus_remaining_secs_at(settings, now_epoch_secs),
-    }
-}
-
 #[tauri::command]
 pub fn get_productivity_status(
     window: tauri::Window,
@@ -520,19 +450,6 @@ pub fn test_notification(window: tauri::Window, app: tauri::AppHandle) -> Result
 // ---------------------------------------------------------------------------
 // Account-management commands (local-only).
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Serialize)]
-pub struct AccountView {
-    pub id: String,
-    /// The label the user typed; empty when none is set.
-    pub name: String,
-    /// What to show: the label, else WhatsApp's profile name (`accounts::display_name`).
-    pub display_name: String,
-    pub order: u32,
-    pub unread: u32,
-    pub open: bool,
-    pub notifications_enabled: bool,
-}
 
 fn account_views(app: &tauri::AppHandle) -> Vec<AccountView> {
     let f = accounts::load(app);
@@ -961,12 +878,7 @@ pub fn reset_app_lock(window: tauri::Window, app: tauri::AppHandle) -> Result<()
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        is_remote_label, notification_activation_allowed, notification_content,
-        productivity_status, settings_shortcut_allowed, validate_account_label,
-        validate_account_name,
-    };
-    use crate::settings::Settings;
+    use super::{is_remote_label, notification_activation_allowed, settings_shortcut_allowed};
 
     #[test]
     fn is_remote_wa_prefix_is_true() {
@@ -991,61 +903,11 @@ mod tests {
     }
 
     #[test]
-    fn hidden_preview_never_contains_message_content() {
-        let content = notification_content(
-            "WhatsNow",
-            "Work",
-            true,
-            false,
-            "Confidential sender",
-            "Confidential message",
-        );
-        assert_eq!(content.title, "WhatsNow — Work");
-        assert_eq!(content.body, "You have a new WhatsApp message.");
-        assert!(!content.title.contains("Confidential"));
-        assert!(!content.body.contains("Confidential"));
-    }
-
-    #[test]
-    fn rich_notification_is_attributed_for_multiple_accounts() {
-        let content = notification_content("WhatsNow", "Work", true, true, "Alice", "Hello");
-        assert_eq!(content.title, "Work: Alice");
-        assert_eq!(content.body, "Hello");
-    }
-
-    #[test]
-    fn productivity_status_reports_remaining_time() {
-        let settings = Settings {
-            focus_until_epoch_secs: 2_000,
-            ..Default::default()
-        };
-        let status = productivity_status(&settings, 1_400);
-        assert!(status.focus_active);
-        assert_eq!(status.focus_remaining_secs, 600);
-    }
-
-    #[test]
     fn settings_shortcut_is_limited_to_account_windows() {
         assert!(settings_shortcut_allowed("wa-default"));
         assert!(settings_shortcut_allowed("wa-acct-2"));
         for label in ["wa-call-1", "wa-content", "settings", "lock", ""] {
             assert!(!settings_shortcut_allowed(label), "{label}");
         }
-    }
-
-    #[test]
-    fn account_name_validation_rejects_unsafe_menu_labels() {
-        assert!(validate_account_name("   ").is_err());
-        assert!(validate_account_name("Work\nInjected").is_err());
-        assert!(validate_account_name(&"x".repeat(61)).is_err());
-        assert_eq!(validate_account_name("  Work  ").unwrap(), "Work");
-        assert_eq!(
-            validate_account_label("   ").unwrap(),
-            "",
-            "rename may clear the label"
-        );
-        assert_eq!(validate_account_label("").unwrap(), "");
-        assert_eq!(validate_account_label(" Work ").unwrap(), "Work");
-        assert!(validate_account_label("Work\nInjected").is_err());
     }
 }

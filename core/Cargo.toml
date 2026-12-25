@@ -1,0 +1,22 @@
+[package]
+name = "whatsnow-core"
+version = "2.8.0"
+edition = "2021"
+rust-version = "1.82"
+authors = ["Benedictus Reynaldo Hartanto (@benedictusrey) <https://github.com/benedictusrey>"]
+description = "The settings, account, lock, notification and link rules shared by every WhatsNow build."
+homepage = "https://github.com/benedictusrey/WhatsNow-for-WhatsApp"
+repository = "https://github.com/benedictusrey/WhatsNow-for-WhatsApp"
+license = "MIT"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+[dependencies]
+argon2 = { version = "0.5.3", features = ["std"] }  # Argon2id password hashing for the app lock (PHC strings)
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"

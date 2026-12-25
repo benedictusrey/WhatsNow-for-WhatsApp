@@ -15,7 +15,7 @@ mod biometric;
 #[doc(hidden)]
 pub mod call_window;
 mod commands;
-mod dlog;
+use whatsnow_core::dlog;
 mod lock;
 mod notify;
 mod protocol;

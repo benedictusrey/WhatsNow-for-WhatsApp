@@ -1,15 +1,7 @@
 use tauri::AppHandle;
 #[cfg(not(target_os = "windows"))]
 use tauri_plugin_notification::NotificationExt;
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NotificationRoute {
-    pub chat_title: String,
-    pub chat_id: String,
-    pub message_id: String,
-    pub message_text: String,
-}
+pub use whatsnow_core::notify::*;
 
 /// Compact launch payload embedded in the native toast's `launch` attribute.
 ///
