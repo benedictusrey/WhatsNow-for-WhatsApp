@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
@@ -206,24 +206,90 @@ pub fn id_from_label(label: &str) -> Option<&str> {
     }
 }
 
-/// The on-disk profile directory for an account (Linux/Windows data_directory).
-pub fn profile_dir(app: &AppHandle, id: &str) -> tauri::Result<PathBuf> {
-    Ok(app.path().app_data_dir()?.join("profiles").join(id))
+fn profiles_dir(app: &AppHandle) -> tauri::Result<PathBuf> {
+    Ok(app.path().app_data_dir()?.join("profiles"))
 }
 
-/// Delete an account's profile directory. No-op (and no error) when it does not
-/// exist. On macOS the per-identifier WKWebsiteDataStore is left to the system.
-#[cfg(not(target_os = "macos"))]
+/// The on-disk profile directory for an account (Linux/Windows data_directory).
+pub fn profile_dir(app: &AppHandle, id: &str) -> tauri::Result<PathBuf> {
+    Ok(profiles_dir(app)?.join(id))
+}
+
+/// Suffix of the marker file that says "this profile must be deleted".
+const DELETE_MARKER: &str = ".delete";
+
+/// Delete the stored session of a removed account. The engine keeps its files
+/// open for a while after the window closes, and the default account shares its
+/// store with the Settings window, so a marker is written first: whatever cannot
+/// be deleted now is deleted at the next start, before any webview exists.
+/// macOS keeps the store itself (`data_store_identifier`), nothing to delete.
 pub fn delete_profile(app: &AppHandle, id: &str) {
-    if let Ok(dir) = profile_dir(app, id) {
-        let _ = std::fs::remove_dir_all(dir);
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let Ok(profiles) = profiles_dir(app) else {
+        return;
+    };
+    let marked = std::fs::create_dir_all(&profiles)
+        .and_then(|()| std::fs::write(profiles.join(format!("{id}{DELETE_MARKER}")), b""));
+    if let Err(error) = marked {
+        crate::dlog::log(&format!("account removal could not be recorded: {error}"));
+    }
+    if id == "default" {
+        return;
+    }
+    std::thread::spawn(move || {
+        for _ in 0..20 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            if purge_marked_profiles(&profiles, None) == 0 {
+                return;
+            }
+        }
+        crate::dlog::log("account removal: files still in use, finishing at the next start");
+    });
+}
+
+/// Finish account removals from the previous run. Call before building windows.
+pub fn finish_pending_deletions(app: &AppHandle) {
+    let default_store = if cfg!(windows) {
+        app.path()
+            .app_local_data_dir()
+            .ok()
+            .map(|dir| dir.join("EBWebView"))
+    } else {
+        None
+    };
+    if let Ok(profiles) = profiles_dir(app) {
+        purge_marked_profiles(&profiles, default_store.as_deref());
     }
 }
 
-#[cfg(target_os = "macos")]
-pub fn delete_profile(app: &AppHandle, id: &str) {
-    // macOS uses data_store_identifier; the system owns the store. No-op.
-    let _ = (app, id);
+/// Delete every profile that carries a marker, and only those: an unmarked
+/// folder is a signed-in account, even when accounts.json is missing. Returns how
+/// many are still waiting. `default_store` is where the default account lives.
+fn purge_marked_profiles(profiles: &Path, default_store: Option<&Path>) -> usize {
+    let mut waiting = 0;
+    for entry in std::fs::read_dir(profiles).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str().and_then(|n| n.strip_suffix(DELETE_MARKER)) else {
+            continue;
+        };
+        let target = match (id, default_store) {
+            ("default", Some(store)) => store.to_path_buf(),
+            ("default", None) => {
+                waiting += 1;
+                continue;
+            }
+            _ => profiles.join(id),
+        };
+        let _ = std::fs::remove_dir_all(&target);
+        if target.exists() {
+            waiting += 1;
+        } else {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    waiting
 }
 
 // ---------------------------------------------------------------------------
@@ -301,6 +367,38 @@ pub fn gen_store_uuid() -> [u8; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_marked_profiles_are_deleted() {
+        let root = std::env::temp_dir().join(format!("whatsnow-purge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let profiles = root.join("profiles");
+        let store = root.join("EBWebView");
+        for dir in ["acct-1", "acct-2"] {
+            std::fs::create_dir_all(profiles.join(dir).join("EBWebView")).unwrap();
+        }
+        std::fs::create_dir_all(&store).unwrap();
+
+        assert_eq!(purge_marked_profiles(&profiles, Some(&store)), 0);
+        assert!(profiles.join("acct-1").exists(), "nothing was marked");
+
+        std::fs::write(profiles.join("acct-1.delete"), b"").unwrap();
+        assert_eq!(purge_marked_profiles(&profiles, Some(&store)), 0);
+        assert!(!profiles.join("acct-1").exists());
+        assert!(!profiles.join("acct-1.delete").exists());
+        assert!(profiles.join("acct-2").exists(), "other accounts stay");
+        assert!(store.exists(), "the default account stays");
+
+        std::fs::write(profiles.join("default.delete"), b"").unwrap();
+        assert_eq!(
+            purge_marked_profiles(&profiles, None),
+            1,
+            "waits for a start"
+        );
+        assert_eq!(purge_marked_profiles(&profiles, Some(&store)), 0);
+        assert!(!store.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn default_file_has_single_default_account() {

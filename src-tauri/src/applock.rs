@@ -87,40 +87,82 @@ pub fn verify_password(password: &str, phc: &str) -> bool {
     }
 }
 
-/// Paths a factory reset removes, given WhatsNow's two app dirs. Pure so it can be
-/// unit-tested. `app_data_dir` is WhatsNow-exclusive (`<base>/app.whatsnow.desktop`) and
-/// holds BOTH the default account's webview store (directly under it, on Linux/Windows)
-/// and the per-account `profiles/` dirs — removing it logs every account out.
-fn reset_targets(config_dir: &Path, data_dir: &Path) -> Vec<PathBuf> {
-    vec![
-        config_dir.join("accounts.json"),
-        config_dir.join("app-lock.json"),
-        data_dir.to_path_buf(),
-    ]
+const RESET_MARKER: &str = "reset-pending";
+
+/// What a reset deletes, in order: every signed-in session first, the accounts
+/// and the lock only afterwards. `local_data` holds the default account on
+/// Windows (`EBWebView`), `data` holds it on Linux, and `data/profiles` holds the
+/// other accounts. All three folders belong to WhatsNow alone.
+fn reset_targets(config: &Path, data: &Path, local_data: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    (
+        vec![data.join("profiles"), local_data.to_path_buf()],
+        vec![
+            config.join("accounts.json"),
+            config.join("app-lock.json"),
+            data.to_path_buf(),
+            config.join(RESET_MARKER),
+        ],
+    )
 }
 
-/// Factory reset for the forgot-password flow: log out ALL accounts and clear the lock.
-pub fn reset_all(app: &AppHandle) {
-    // Belt-and-suspenders: explicitly drop each per-account profile first.
-    let f = crate::accounts::load(app);
-    for a in &f.accounts {
-        crate::accounts::delete_profile(app, &a.id);
-    }
-    // Then remove the config files + the whole data root (default store + profiles).
-    let config_dir = app.path().app_config_dir().ok();
-    let data_dir = app.path().app_data_dir().ok();
-    if let (Some(c), Some(d)) = (config_dir, data_dir) {
-        for p in reset_targets(&c, &d) {
-            if p.is_dir() {
-                let _ = std::fs::remove_dir_all(&p);
-            } else {
-                let _ = std::fs::remove_file(&p);
+fn remove_path(path: &Path) -> bool {
+    let _ = if path.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    !path.exists()
+}
+
+/// Delete everything a reset covers. Returns false, keeping the lock, when a
+/// session could not be deleted: without it anyone could read those chats.
+fn run_reset(config: &Path, data: &Path, local_data: &Path, attempts: u32) -> bool {
+    let (sessions, rest) = reset_targets(config, data, local_data);
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        if sessions.iter().all(|path| remove_path(path)) {
+            for path in rest {
+                remove_path(&path);
             }
+            return true;
         }
     }
-    // NOTE (macOS, hardware-pending): the default account uses the system WKWebsiteDataStore
-    // and additional accounts use data_store_identifier — both system-managed, NOT plain files
-    // under app_data_dir, so file deletion alone may not fully log out on macOS. Verify on a Mac.
+    false
+}
+
+/// Forgot-password reset, first half: record it. The engine holds every session
+/// file open while WhatsNow runs, so the deletion happens at the next start.
+pub fn request_reset(app: &AppHandle) -> Result<(), String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    std::fs::write(dir.join(RESET_MARKER), b"").map_err(|e| e.to_string())
+}
+
+/// Second half, before any webview exists. Returns true while a requested reset
+/// is still incomplete, so the app must start locked.
+///
+/// macOS keeps web sessions in system-managed stores, not in these folders; a
+/// reset there may leave a session signed in (not verified on a Mac).
+pub fn finish_pending_reset(app: &AppHandle) -> bool {
+    let path = app.path();
+    let (Ok(config), Ok(data), Ok(local)) = (
+        path.app_config_dir(),
+        path.app_data_dir(),
+        path.app_local_data_dir(),
+    ) else {
+        return false;
+    };
+    if !config.join(RESET_MARKER).exists() {
+        return false;
+    }
+    let done = run_reset(&config, &data, &local, 20);
+    crate::dlog::log(if done {
+        "reset: all accounts signed out"
+    } else {
+        "reset: session files still in use, app stays locked"
+    });
+    !done
 }
 
 #[cfg(test)]
@@ -194,14 +236,35 @@ mod tests {
     }
 
     #[test]
-    fn reset_targets_cover_config_files_and_the_data_root() {
-        use std::path::Path;
-        let cfg = Path::new("/x/config");
-        let data = Path::new("/x/data");
-        let t = super::reset_targets(cfg, data);
-        assert!(t.contains(&cfg.join("accounts.json")));
-        assert!(t.contains(&cfg.join("app-lock.json")));
-        // The data root must be a target — this is what logs the DEFAULT account out.
-        assert!(t.contains(&data.to_path_buf()));
+    fn a_reset_signs_out_every_account_and_only_then_removes_the_lock() {
+        let root = std::env::temp_dir().join(format!("whatsnow-reset-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // Windows layout: settings and profiles in Roaming, the default account in Local.
+        let (roaming, local) = (root.join("roaming"), root.join("local"));
+        std::fs::create_dir_all(roaming.join("profiles/acct-1/EBWebView")).unwrap();
+        std::fs::create_dir_all(local.join("EBWebView")).unwrap();
+        std::fs::write(roaming.join("app-lock.json"), "{}").unwrap();
+        std::fs::write(roaming.join(RESET_MARKER), "").unwrap();
+
+        // A session file that is still open keeps the lock in place.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .share_mode(0)
+                .open(local.join("EBWebView/Cookies"))
+                .unwrap();
+            assert!(!run_reset(&roaming, &roaming, &local, 1));
+            assert!(roaming.join("app-lock.json").exists(), "still locked");
+            assert!(roaming.join(RESET_MARKER).exists(), "tried again later");
+            drop(held);
+        }
+
+        assert!(run_reset(&roaming, &roaming, &local, 1));
+        assert!(!local.exists(), "default account signed out");
+        assert!(!roaming.exists(), "other accounts and the lock are gone");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -620,6 +620,7 @@ pub fn remove_account(
         map.remove(&removed.id);
     }
     accounts::delete_profile(&app, &removed.id);
+    crate::notify::clear_account(&app, &removed.id);
 
     // Recompute the aggregate badge and the menu.
     let total = {
@@ -937,7 +938,7 @@ pub fn reset_app_lock(window: tauri::Window, app: tauri::AppHandle) -> Result<()
     if !lock::is_lock_window(&window) {
         return Err("forbidden".into());
     }
-    crate::applock::reset_all(&app);
+    crate::applock::request_reset(&app)?;
     app.restart();
 }
 

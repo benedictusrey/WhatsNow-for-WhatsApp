@@ -217,6 +217,10 @@ pub fn run() {
             // console. See dlog.rs.
             dlog::init();
 
+            // Before any webview exists, while no session file is open.
+            let reset_incomplete = applock::finish_pending_reset(handle);
+            accounts::finish_pending_deletions(handle);
+
             #[cfg(windows)]
             match audio_identity::AudioSessionIdentityGuard::start() {
                 Ok(identity) => {
@@ -258,7 +262,8 @@ pub fn run() {
 
             // App lock: decide the initial state and whether to start hidden.
             let lock_cfg = applock::load(handle);
-            let lock_on_launch = lock_cfg.is_active() && lock_cfg.lock_on_launch;
+            let lock_on_launch =
+                lock_cfg.is_active() && (lock_cfg.lock_on_launch || reset_incomplete);
             handle.manage(lock::LockState::new(!lock_on_launch));
             let open_hidden = start_hidden || lock_on_launch;
 
