@@ -37,6 +37,7 @@
     "linux": {
       "target": "AppImage",
       "icon": "../src-tauri/icons/icon.png",
+      "executableArgs": [],
       "category": "Network;InstantMessaging;",
       "synopsis": "WhatsApp desktop client",
       "syncDesktopName": true

@@ -1,7 +1,7 @@
 #!/bin/sh
 # WhatsNow installer — authored and maintained solely by @benedictusrey.
 # https://github.com/benedictusrey
-# Install the WhatsNow AppImage (portable) or Debian package.
+# Install the WhatsNow AppImage for the current user.
 set -eu
 
 SOURCE=""
@@ -19,7 +19,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 usage() {
   cat <<'EOF'
 Usage: install-linux.sh [options]
-  --source PATH_OR_HTTPS_URL  AppImage or .deb package
+  --source PATH_OR_HTTPS_URL  AppImage file
   --install-dir DIRECTORY     AppImage destination
   --repository OWNER/NAME     Download the latest GitHub release
   --sha256 HASH               Require this package checksum
@@ -64,8 +64,7 @@ download() {
 
 if [ -z "$SOURCE" ]; then
   SCRIPT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-  for candidate in "$SCRIPT_ROOT"/*.AppImage "$SCRIPT_ROOT"/*.deb \
-    "$SCRIPT_ROOT"/../*.AppImage "$SCRIPT_ROOT"/../*.deb; do
+  for candidate in "$SCRIPT_ROOT"/*.AppImage "$SCRIPT_ROOT"/../*.AppImage; do
     if [ -f "$candidate" ]; then SOURCE=$candidate; break; fi
   done
 fi
@@ -88,16 +87,11 @@ if [ -z "$SOURCE" ]; then
   fi
   case "$(uname -m)" in
     x86_64|amd64) ARCH_RE='(amd64|x86_64|x64)' ;;
-    aarch64|arm64) ARCH_RE='(aarch64|arm64)' ;;
     *) fail "Unsupported Linux architecture: $(uname -m)" ;;
   esac
   ASSETS=$(printf '%s' "$RELEASE_JSON" | tr ',' '\n' |
     sed -nE 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')
-  # Prefer the AppImage (runs on any distribution); fall back to a .deb.
   SOURCE=$(printf '%s\n' "$ASSETS" | grep -Ei "${ARCH_RE}.*\.AppImage$" | head -n 1 || true)
-  if [ -z "$SOURCE" ]; then
-    SOURCE=$(printf '%s\n' "$ASSETS" | grep -Ei "${ARCH_RE}.*\.deb$" | head -n 1 || true)
-  fi
   [ -n "$SOURCE" ] || fail 'The latest release has no compatible Linux package.'
 fi
 
@@ -145,56 +139,25 @@ exec "\$APPIMAGE" --appimage-extract-and-run "\$@"
 EOF
     chmod 755 "$LAUNCHER"
 
-    ICON=""
-    SCRIPT_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-    for candidate in "$SCRIPT_ROOT/app-icon.svg" "$SCRIPT_ROOT/../app-icon.svg" \
-      "$SCRIPT_ROOT/icon.png" "$SCRIPT_ROOT/../icon.png"; do
-      if [ -f "$candidate" ]; then
-        ICON="$HOME/.local/share/icons/hicolor/512x512/apps/app.whatsnow.desktop.${candidate##*.}"
-        mkdir -p "$(dirname "$ICON")"
-        cp "$candidate" "$ICON"
-        break
-      fi
-    done
-    DESKTOP_FILE="$HOME/.local/share/applications/app.whatsnow.desktop"
+    ICON="$HOME/.local/share/icons/hicolor/512x512/apps/whatsnow.png"
+    ICON_IN_APP=usr/share/icons/hicolor/512x512/apps/whatsnow.png
+    mkdir -p "$(dirname "$ICON")"
+    (cd "$TMP" && "$DESTINATION" --appimage-extract "$ICON_IN_APP" >/dev/null 2>&1) || true
+    cp "$TMP/squashfs-root/$ICON_IN_APP" "$ICON" 2>/dev/null || ICON=""
+    # Replaces the entry of the versions before 2.8.0.
+    rm -f "$HOME/.local/share/applications/app.whatsnow.desktop"
+    DESKTOP_FILE="$HOME/.local/share/applications/whatsnow.desktop"
     {
       printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=WhatsNow'
       printf 'Exec=%s\n' "$LAUNCHER"
       if [ -n "$ICON" ]; then printf 'Icon=%s\n' "$ICON"; fi
       printf '%s\n' 'Terminal=false' 'Categories=Network;InstantMessaging;'
-      printf '%s\n' 'StartupWMClass=WhatsNow'
+      printf '%s\n' 'StartupWMClass=whatsnow'
     } > "$DESKTOP_FILE"
     chmod 644 "$DESKTOP_FILE"
-    ;;
-  *.deb)
-    if ! have dpkg; then fail 'This system cannot install Debian packages; use the AppImage.'; fi
-    if [ "$(id -u)" -eq 0 ]; then SUDO=""; elif have sudo; then SUDO="sudo"; else
-      fail 'Installing a .deb needs root access or sudo. Use the AppImage instead.'
-    fi
-    if have apt-get; then
-      $SUDO apt-get install -y "$PACKAGE"
-    else
-      $SUDO dpkg -i "$PACKAGE" ||
-        fail 'dpkg reported missing dependencies. Install them and retry.'
-    fi
-    DESTINATION=$(command -v whatsnow || true)
     ;;
   *) fail "Unsupported Linux package: $(basename "$PACKAGE")" ;;
 esac
 
-if have pkg-config; then
-  if ! pkg-config --atleast-version=2.46.1 webkit2gtk-4.1; then
-    warn 'WebKitGTK 2.46.1+ was not detected; install/update webkit2gtk-4.1 before launching.'
-    LAUNCH=0
-  fi
-else
-  warn 'pkg-config is unavailable, so WebKitGTK compatibility could not be checked.'
-  LAUNCH=0
-fi
-
-status "WhatsNow installed at ${DESTINATION:-system application directory}"
-if [ "$LAUNCH" -eq 1 ]; then
-  if [ -x "${LAUNCHER:-}" ]; then "$LAUNCHER" >/dev/null 2>&1 &
-  elif have whatsnow; then whatsnow >/dev/null 2>&1 &
-  fi
-fi
+status "WhatsNow installed at $DESTINATION"
+if [ "$LAUNCH" -eq 1 ]; then "$LAUNCHER" >/dev/null 2>&1 & fi

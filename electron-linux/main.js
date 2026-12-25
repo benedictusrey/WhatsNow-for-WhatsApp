@@ -188,6 +188,7 @@ function openAccount({ id, label, title, profile, hidden, focus }) {
   const ses = chatSession(profile);
   const win = create(label, {
     title, width: 1100, height: 800, minWidth: 560, minHeight: 480, alwaysOnTop: look.alwaysOnTop,
+    paintWhenInitiallyHidden: !hidden, // else WhatsApp believes a chat in the tray is on screen
   }, ses);
   let revealed = hidden;
   const reveal = () => {
