@@ -15,6 +15,7 @@
   <img alt="Windows macOS Linux targets" src="https://img.shields.io/badge/targets-Windows%20%7C%20macOS%20%7C%20Linux-213547">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-6B9E3A"></a>
   <a href="https://github.com/benedictusrey"><img alt="Author benedictusrey" src="https://img.shields.io/badge/author-%40benedictusrey-111827"></a>
+  <a href="https://buymeacoffee.com/benedictusrey"><img alt="Sponsor on Buy Me a Coffee" src="https://img.shields.io/badge/Sponsor-Buy%20Me%20a%20Coffee-2b3140?logo=githubsponsors&logoColor=ea4aaa"></a>
 </p>
 
 <p align="center">
